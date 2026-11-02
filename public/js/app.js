@@ -17,6 +17,43 @@ const EMPLOYEE_PERMISSION_LABELS = {
   couponsMaintenance: 'Cupons e manutenção'
 };
 
+const fmtNum = (n, max = 2) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: max });
+const fmtShortDate = (iso) => iso ? new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—';
+// Converte "89,90" / "1.250,00" / "89.90" para número (vazio vira '')
+const parseBRNumber = (v) => {
+  const raw = String(v ?? '').trim();
+  if (!raw) return '';
+  return raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw;
+};
+
+// Resultado do atendimento técnico de uma OM
+const OM_OUTCOMES = {
+  RESOLVIDO: { label: 'Resolvido', tone: 'green' },
+  RETORNO: { label: 'Precisa de retorno', tone: 'orange' },
+  AGUARDANDO_PECA: { label: 'Aguardando peça', tone: 'blue' }
+};
+
+const OM_CHECKLIST_LABELS = [
+  ['camara', 'Câmara de higienização limpa'],
+  ['sanitizante', 'Nível de sanitizante conferido'],
+  ['uv', 'Lâmpadas UV funcionando'],
+  ['porta', 'Porta e trava operando'],
+  ['ventilacao', 'Ventilação e secagem ok'],
+  ['pagamento', 'Pagamento testado (Pix/cartão)'],
+  ['conexao', 'Máquina online na nuvem'],
+  ['ciclo_teste', 'Ciclo de teste completo']
+];
+
+// Datas de <input type="date"> no fuso local (toISOString usaria UTC e pularia um dia à noite)
+function toISODateLocal(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function parseISODateLocal(iso) {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : null;
+}
+
 function escHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -125,6 +162,9 @@ class CapaxeroDashboard {
     this.periodoKey = '7d';
     const now = new Date();
     this.selectedMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    // Período personalizado do dashboard (datas locais no formato AAAA-MM-DD)
+    this.customFrom = toISODateLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
+    this.customTo = toISODateLocal(now);
     this.selectedStationId = null;
     this.searchTerm = '';
     this.selectedCouponCode = null;
@@ -139,11 +179,11 @@ class CapaxeroDashboard {
 
     // Metadados de Status dos Totens
     this.meta = {
-      IDLE:        { label: 'Disponível',     color: '#00C566', chip: 'rgba(0,197,102,.14)',  border: 'rgba(0,197,102,.28)' },
-      CLEANING:    { label: 'Higienizando',   color: '#5587B3', chip: 'rgba(85,135,179,.18)', border: 'rgba(85,135,179,.5)' },
-      MAINTENANCE: { label: 'Em Manutenção',  color: '#FF9100', chip: 'rgba(255,145,0,.14)',  border: 'rgba(255,145,0,.35)' },
-      ERROR:       { label: 'Falha',          color: '#FF3D57', chip: 'rgba(255,61,87,.14)',  border: 'rgba(255,61,87,.4)' },
-      OFFLINE:     { label: 'Offline',        color: '#5b6675', chip: 'rgba(255,255,255,.06)', border: 'rgba(255,255,255,.08)' }
+      IDLE:        { label: 'Disponível',     color: 'var(--green)', chip: 'rgba(var(--green-rgb),.14)',  border: 'rgba(var(--green-rgb),.28)' },
+      CLEANING:    { label: 'Higienizando',   color: 'var(--blue)', chip: 'rgba(var(--blue-rgb),.18)', border: 'rgba(var(--blue-rgb),.5)' },
+      MAINTENANCE: { label: 'Em Manutenção',  color: 'var(--orange)', chip: 'rgba(var(--orange-rgb),.14)',  border: 'rgba(var(--orange-rgb),.35)' },
+      ERROR:       { label: 'Falha',          color: 'var(--red)', chip: 'rgba(var(--red-rgb),.14)',  border: 'rgba(var(--red-rgb),.4)' },
+      OFFLINE:     { label: 'Offline',        color: 'var(--text-dim)', chip: 'rgba(var(--ink-rgb),.06)', border: 'rgba(var(--ink-rgb),.08)' }
     };
 
     // Coleções carregadas dinamicamente do Banco de Dados
@@ -229,6 +269,8 @@ class CapaxeroDashboard {
 
         const login = document.getElementById('login-identifier').value.trim();
         const password = document.getElementById('login-password').value;
+        const submitBtn = document.getElementById('btn-submit-login');
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.classList.add('is-loading'); }
 
         try {
           const res = await fetch('/api/v1/auth/login', {
@@ -257,7 +299,21 @@ class CapaxeroDashboard {
             errBox.textContent = 'Falha na comunicação com o servidor.';
             errBox.style.display = 'block';
           }
+        } finally {
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.classList.remove('is-loading'); }
         }
+      });
+    }
+
+    const togglePwd = document.getElementById('btn-toggle-password');
+    const pwdInput = document.getElementById('login-password');
+    if (togglePwd && pwdInput) {
+      togglePwd.addEventListener('click', () => {
+        const show = pwdInput.type === 'password';
+        pwdInput.type = show ? 'text' : 'password';
+        togglePwd.setAttribute('aria-pressed', String(show));
+        togglePwd.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha');
+        pwdInput.focus();
       });
     }
 
@@ -324,13 +380,18 @@ class CapaxeroDashboard {
     const displayName = this.currentUser.responsible_name || this.currentUser.username;
     const isEmployee = this.isEmployee();
     if (nameEl) nameEl.textContent = displayName;
-    if (roleEl) roleEl.textContent = isAdmin ? 'ADMIN' : (isEmployee ? 'FUNCIONÁRIO' : 'DONO');
+    if (roleEl) roleEl.textContent = isAdmin ? 'Admin' : (isEmployee ? 'Funcionário' : 'Dono');
     if (pmName) pmName.textContent = displayName;
+    const pmAvatar = document.getElementById('pm-avatar');
+    if (pmAvatar) {
+      const parts = String(displayName || '').trim().split(/s+/).filter(Boolean);
+      pmAvatar.textContent = ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
+    }
     if (pmEmail) pmEmail.textContent = this.currentUser.email || '--';
     if (pmRole) {
       pmRole.innerHTML = isAdmin
-        ? `${ICONS.lock} ADMIN — total`
-        : (isEmployee ? `${ICONS.user} Funcionário` : `${ICONS.user} Dono da Máquina`);
+        ? `${ICONS.lock} Administrador`
+        : (isEmployee ? `${ICONS.user} Funcionário` : `${ICONS.user} Dono da máquina`);
     }
 
     // Funcionário sem "ver faturamento": some com valores em R$ via CSS (body.no-revenue)
@@ -344,6 +405,9 @@ class CapaxeroDashboard {
     };
     toggleTab(document.querySelector('.nav-tab-btn[data-page="dashboard"]'), this.can('viewRevenue'));
     toggleTab(document.getElementById('tab-coupons'), this.can('couponsMaintenance'));
+    toggleTab(document.getElementById('tab-insumos'), this.can('couponsMaintenance'));
+    // Catálogo e preços: só dono e admin cadastram (funcionário só registra trocas)
+    document.body.classList.toggle('is-employee', this.isEmployee());
     toggleTab(document.getElementById('tab-funcionarios'), this.canManageEmployees());
     this.applyPermissionUI();
 
@@ -427,7 +491,7 @@ class CapaxeroDashboard {
         const dot = document.getElementById('ws-dot');
         const st = document.getElementById('pm-ws-status');
         if (dot) dot.style.background = 'var(--status-green)';
-        if (st) { st.textContent = 'ONLINE (WS)'; st.style.color = '#00C566'; }
+        if (st) { st.textContent = 'Online'; st.style.color = 'var(--green)'; }
       };
 
       this.ws.onmessage = (event) => {
@@ -441,7 +505,7 @@ class CapaxeroDashboard {
         const dot = document.getElementById('ws-dot');
         const st = document.getElementById('pm-ws-status');
         if (dot) dot.style.background = 'var(--status-orange)';
-        if (st) { st.textContent = 'RECONECTANDO...'; st.style.color = '#FF9100'; }
+        if (st) { st.textContent = 'Reconectando…'; st.style.color = 'var(--orange)'; }
         setTimeout(() => this.connectWebSocket(), 3000);
       };
     } catch (_) {}
@@ -604,6 +668,9 @@ class CapaxeroDashboard {
     // Filtro de Período no Dashboard
     const periodButtons = document.querySelectorAll('#dash-period-toggle button');
     const monthPicker = document.getElementById('dash-month-picker');
+    const rangePicker = document.getElementById('dash-range-picker');
+    const rangeFrom = document.getElementById('dash-range-from');
+    const rangeTo = document.getElementById('dash-range-to');
     periodButtons.forEach(btn => {
       btn.addEventListener('click', () => {
         periodButtons.forEach(b => b.classList.remove('active'));
@@ -613,10 +680,29 @@ class CapaxeroDashboard {
           monthPicker.style.display = this.periodoKey === 'month' ? 'inline-block' : 'none';
           if (this.periodoKey === 'month' && !monthPicker.value) monthPicker.value = this.selectedMonth;
         }
+        if (rangePicker) {
+          rangePicker.style.display = this.periodoKey === 'custom' ? 'inline-flex' : 'none';
+          if (this.periodoKey === 'custom') this.syncDashboardRangeInputs();
+        }
         this.updateDashboardPeriodLabel();
         this.renderDashboard();
       });
     });
+
+    const onRangeChange = () => {
+      if (!rangeFrom?.value || !rangeTo?.value) return;
+      let from = rangeFrom.value;
+      let to = rangeTo.value;
+      // Datas invertidas viram um intervalo válido em vez de um período vazio
+      if (from > to) [from, to] = [to, from];
+      this.customFrom = from;
+      this.customTo = to;
+      this.syncDashboardRangeInputs();
+      this.updateDashboardPeriodLabel();
+      this.renderDashboard();
+    };
+    if (rangeFrom) rangeFrom.addEventListener('change', onRangeChange);
+    if (rangeTo) rangeTo.addEventListener('change', onRangeChange);
 
     if (monthPicker) {
       monthPicker.addEventListener('change', () => {
@@ -655,6 +741,14 @@ class CapaxeroDashboard {
     }
   }
 
+  syncDashboardRangeInputs() {
+    const rangeFrom = document.getElementById('dash-range-from');
+    const rangeTo = document.getElementById('dash-range-to');
+    const today = toISODateLocal(new Date());
+    if (rangeFrom) { rangeFrom.value = this.customFrom; rangeFrom.max = this.customTo; }
+    if (rangeTo) { rangeTo.value = this.customTo; rangeTo.min = this.customFrom; rangeTo.max = today; }
+  }
+
   updateDashboardPeriodLabel() {
     const lbl = document.getElementById('dash-periodo-label');
     if (!lbl) return;
@@ -665,6 +759,11 @@ class CapaxeroDashboard {
       const [y, m] = this.selectedMonth.split('-').map(Number);
       const nomesMes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
       lbl.textContent = `${nomesMes[m - 1]} de ${y}`;
+    } else if (this.periodoKey === 'custom') {
+      const fmt = (iso) => iso.split('-').reverse().join('/');
+      lbl.textContent = this.customFrom === this.customTo
+        ? fmt(this.customFrom)
+        : `${fmt(this.customFrom)} a ${fmt(this.customTo)}`;
     }
   }
 
@@ -679,6 +778,14 @@ class CapaxeroDashboard {
     if (this.periodoKey === 'month') {
       const [y, m] = (this.selectedMonth || '').split('-').map(Number);
       if (y && m) return { start: new Date(y, m - 1, 1), end: new Date(y, m, 1) };
+    }
+    if (this.periodoKey === 'custom') {
+      const from = parseISODateLocal(this.customFrom);
+      const to = parseISODateLocal(this.customTo);
+      if (from && to) {
+        // Fim exclusivo: meia-noite do dia seguinte à data final, para incluir o dia inteiro
+        return { start: from, end: new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1) };
+      }
     }
     // padrão: 7 dias
     return { start: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000), end: now };
@@ -741,7 +848,7 @@ class CapaxeroDashboard {
     if (pageId === 'cadastros' || pageId === 'manutencao') return isAdmin;
     if (pageId === 'funcionarios') return this.canManageEmployees();
     if (pageId === 'dashboard') return this.can('viewRevenue');
-    if (pageId === 'coupons') return this.can('couponsMaintenance');
+    if (pageId === 'coupons' || pageId === 'insumos') return this.can('couponsMaintenance');
     return true;
   }
 
@@ -783,6 +890,7 @@ class CapaxeroDashboard {
     else if (pageId === 'coupons') this.renderCoupons();
     else if (pageId === 'cadastros') this.renderCadastros();
     else if (pageId === 'funcionarios') this.renderFuncionarios();
+    else if (pageId === 'insumos') this.loadSupplies();
   }
 
   attachGlobalControls() {
@@ -1292,8 +1400,8 @@ class CapaxeroDashboard {
       const cards = document.querySelectorAll('.ars-machine-card');
       cards.forEach(card => {
         const isTarget = card.dataset.devno === devno;
-        card.style.borderColor = isTarget ? '#5587B3' : 'var(--border)';
-        card.style.background = isTarget ? 'rgba(85,135,179,.2)' : 'rgba(255,255,255,.04)';
+        card.style.borderColor = isTarget ? 'var(--blue)' : 'var(--border)';
+        card.style.background = isTarget ? 'rgba(var(--blue-rgb),.2)' : 'rgba(var(--ink-rgb),.04)';
       });
     };
 
@@ -1311,19 +1419,19 @@ class CapaxeroDashboard {
 
         if (grid) {
           if (stations.length === 0) {
-            grid.innerHTML = `<div style="font-size:12px; color:#8a97a7; padding:10px; text-align:center;">Nenhuma máquina cadastrada na plataforma.</div>`;
+            grid.innerHTML = `<div style="font-size:12px; color:var(--text-muted); padding:10px; text-align:center;">Nenhuma máquina cadastrada na plataforma.</div>`;
           } else {
             grid.innerHTML = stations.map(s => {
               const m = this.meta[s.status] || this.meta.IDLE;
               return `
-                <div class="ars-machine-card" data-devno="${s.devno}" style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; background:rgba(255,255,255,.04); border:1px solid var(--border); border-radius:10px; cursor:pointer; transition:all .15s ease;">
+                <div class="ars-machine-card" data-devno="${s.devno}" style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; background:rgba(var(--ink-rgb),.04); border:1px solid var(--border); border-radius:10px; cursor:pointer; transition:all .15s ease;">
                   <div style="min-width:0; flex:1;">
                     <div style="display:flex; align-items:center; gap:8px;">
                       <span style="width:8px; height:8px; border-radius:50%; background:${m.color}; display:inline-block;"></span>
-                      <strong style="font-size:13px; color:#fff;">${s.nome}</strong>
-                      <span style="font-size:10.5px; color:#8a97a7; font-family:var(--font-mono);">${s.devno}</span>
+                      <strong style="font-size:13px; color:var(--text);">${s.nome}</strong>
+                      <span style="font-size:10.5px; color:var(--text-muted); font-family:var(--font-num);">${s.devno}</span>
                     </div>
-                    <div style="font-size:11.5px; color:#8a97a7; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px;">${s.local}</div>
+                    <div style="font-size:11.5px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px;">${s.local}</div>
                   </div>
                   <button type="button" class="btn btn-blue" style="padding:5px 11px; font-size:11.5px; flex-shrink:0;">+ Escolher</button>
                 </div>
@@ -1457,6 +1565,12 @@ class CapaxeroDashboard {
           return;
         }
 
+        const reportBtn = e.target.closest('[data-report-id]');
+        if (reportBtn) {
+          this.openOMReportModal(reportBtn.dataset.reportId);
+          return;
+        }
+
         const btn = e.target.closest('[data-resolve-id]');
         if (!btn) return;
         const id = btn.dataset.resolveId;
@@ -1480,6 +1594,9 @@ class CapaxeroDashboard {
         }
       });
     }
+
+    this.setupOMReportForm();
+    this.setupSupplies();
 
     const formOMComment = document.getElementById('form-om-comment');
     if (formOMComment) {
@@ -1756,9 +1873,9 @@ class CapaxeroDashboard {
 
     statusEl.style.display = 'block';
     statusEl.textContent = `Atualização p/ ${pending.versionName || pending.versionCode}: ${labels[pending.status] || pending.status}${pending.message ? ` — ${pending.message}` : ''}`;
-    statusEl.style.color = pending.status === 'INSTALLED' ? '#00C566'
-      : (pending.status.startsWith('REJECTED') || pending.status.includes('FAILED')) ? '#FF6B7F'
-      : '#7fb2dd';
+    statusEl.style.color = pending.status === 'INSTALLED' ? 'var(--green)'
+      : (pending.status.startsWith('REJECTED') || pending.status.includes('FAILED')) ? 'var(--red)'
+      : 'var(--blue)';
   }
 
   updateVideoUI(videoUrl) {
@@ -1780,9 +1897,9 @@ class CapaxeroDashboard {
       if (videoPlaceholder) videoPlaceholder.style.display = 'none';
       if (statusBadge) {
         statusBadge.textContent = 'Vídeo Customizado Ativo';
-        statusBadge.style.background = 'rgba(0, 240, 255, 0.15)';
-        statusBadge.style.borderColor = '#00F0FF';
-        statusBadge.style.color = '#00F0FF';
+        statusBadge.style.background = 'rgba(var(--teal-rgb), 0.15)';
+        statusBadge.style.borderColor = 'var(--teal)';
+        statusBadge.style.color = 'var(--teal)';
       }
       if (btnRemove) btnRemove.style.display = 'inline-block';
     } else {
@@ -1793,9 +1910,9 @@ class CapaxeroDashboard {
       if (videoPlaceholder) videoPlaceholder.style.display = 'block';
       if (statusBadge) {
         statusBadge.textContent = 'Animação Padrão';
-        statusBadge.style.background = 'rgba(85,135,179,0.15)';
-        statusBadge.style.borderColor = '#5587B3';
-        statusBadge.style.color = '#7fb2dd';
+        statusBadge.style.background = 'rgba(var(--blue-rgb),0.15)';
+        statusBadge.style.borderColor = 'var(--blue)';
+        statusBadge.style.color = 'var(--blue)';
       }
       if (btnRemove) btnRemove.style.display = 'none';
     }
@@ -1819,19 +1936,19 @@ class CapaxeroDashboard {
 
       dropzone.addEventListener('dragover', (e) => {
         e.preventDefault();
-        dropzone.style.borderColor = '#00F0FF';
-        dropzone.style.background = 'rgba(0, 240, 255, 0.08)';
+        dropzone.style.borderColor = 'var(--teal)';
+        dropzone.style.background = 'rgba(var(--teal-rgb), 0.08)';
       });
 
       dropzone.addEventListener('dragleave', () => {
-        dropzone.style.borderColor = 'rgba(85,135,179,0.4)';
-        dropzone.style.background = 'rgba(255,255,255,0.02)';
+        dropzone.style.borderColor = 'rgba(var(--blue-rgb),0.4)';
+        dropzone.style.background = 'rgba(var(--ink-rgb),0.02)';
       });
 
       dropzone.addEventListener('drop', (e) => {
         e.preventDefault();
-        dropzone.style.borderColor = 'rgba(85,135,179,0.4)';
-        dropzone.style.background = 'rgba(255,255,255,0.02)';
+        dropzone.style.borderColor = 'rgba(var(--blue-rgb),0.4)';
+        dropzone.style.background = 'rgba(var(--ink-rgb),0.02)';
         if (e.dataTransfer.files && e.dataTransfer.files[0]) {
           handleFileSelected(e.dataTransfer.files[0]);
         }
@@ -2026,7 +2143,7 @@ class CapaxeroDashboard {
         if (res.success) {
           const d = res.data;
           const sizeMb = (d.sizeBytes / (1024 * 1024)).toFixed(1);
-          currentBox.innerHTML = `<strong style="color:#e7edf4;">Publicada atualmente:</strong> ${d.versionName} (build ${d.versionCode}) · ${sizeMb} MB` +
+          currentBox.innerHTML = `<strong style="color:var(--text);">Publicada atualmente:</strong> ${d.versionName} (build ${d.versionCode}) · ${sizeMb} MB` +
             (d.notes ? `<br>${d.notes}` : '');
         } else {
           currentBox.textContent = 'Nenhuma versão publicada ainda — este será o primeiro APK enviado.';
@@ -2076,17 +2193,17 @@ class CapaxeroDashboard {
       dropzone.addEventListener('click', () => fileInput.click());
       dropzone.addEventListener('dragover', (e) => {
         e.preventDefault();
-        dropzone.style.borderColor = '#00F0FF';
-        dropzone.style.background = 'rgba(0, 240, 255, 0.08)';
+        dropzone.style.borderColor = 'var(--teal)';
+        dropzone.style.background = 'rgba(var(--teal-rgb), 0.08)';
       });
       dropzone.addEventListener('dragleave', () => {
-        dropzone.style.borderColor = 'rgba(85,135,179,0.4)';
-        dropzone.style.background = 'rgba(255,255,255,0.02)';
+        dropzone.style.borderColor = 'rgba(var(--blue-rgb),0.4)';
+        dropzone.style.background = 'rgba(var(--ink-rgb),0.02)';
       });
       dropzone.addEventListener('drop', (e) => {
         e.preventDefault();
-        dropzone.style.borderColor = 'rgba(85,135,179,0.4)';
-        dropzone.style.background = 'rgba(255,255,255,0.02)';
+        dropzone.style.borderColor = 'rgba(var(--blue-rgb),0.4)';
+        dropzone.style.background = 'rgba(var(--ink-rgb),0.02)';
         if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFileSelected(e.dataTransfer.files[0]);
       });
       fileInput.addEventListener('change', () => {
@@ -2192,6 +2309,11 @@ class CapaxeroDashboard {
     if (m) m.classList.add('open');
   }
 
+  closeModal(modalId) {
+    const m = document.getElementById(modalId);
+    if (m) m.classList.remove('open');
+  }
+
   showToast(msg, kind = 'ok') {
     const container = document.getElementById('toast-container');
     if (!container) return;
@@ -2201,12 +2323,12 @@ class CapaxeroDashboard {
 
     const kindIcons = { ok: ICONS.ok, warn: ICONS.wrench, admin: ICONS.lock, err: ICONS.warn };
     const borders = {
-      ok: 'rgba(0,197,102,.45)',
-      warn: 'rgba(255,145,0,.5)',
-      admin: 'rgba(253,203,36,.5)',
-      err: 'rgba(255,61,87,.5)'
+      ok: 'rgba(var(--green-rgb),.45)',
+      warn: 'rgba(var(--orange-rgb),.5)',
+      admin: 'rgba(var(--accent-rgb),.5)',
+      err: 'rgba(var(--red-rgb),.5)'
     };
-    const iconColors = { ok: '#00C566', warn: '#FF9100', admin: '#FDCB24', err: '#FF3D57' };
+    const iconColors = { ok: 'var(--green)', warn: 'var(--orange)', admin: 'var(--accent)', err: 'var(--red)' };
 
     toast.style.borderColor = borders[kind] || borders.ok;
     toast.innerHTML = `<span style="font-size:16px; margin-right:8px; color:${iconColors[kind] || iconColors.ok};">${kindIcons[kind] || ICONS.ok}</span><span>${msg}</span>`;
@@ -2516,10 +2638,13 @@ class CapaxeroDashboard {
 
     if (elRev) elRev.textContent = fmtBRL(totalRevenueToday);
     if (elCycles) elCycles.textContent = totalCyclesToday;
-    if (elActive) elActive.innerHTML = `${activeCount}<span style="color:#8a97a7">/${list.length}</span> <span style="font-size:13px; color:#8a97a7; font-family:var(--font-body); font-weight:500;">online</span>`;
+    if (elActive) elActive.innerHTML = `${activeCount}<span style="color:var(--text-muted)">/${list.length}</span> <span style="font-size:13px; color:var(--text-muted); font-family:var(--font-body); font-weight:500;">online</span>`;
     if (elCleaning) elCleaning.textContent = cleaningCount;
     if (elAlerts) elAlerts.textContent = alertsCount;
-    if (elAlertsSub) elAlertsSub.textContent = alertsCount === 0 ? 'Nenhum alerta ativo' : `${failuresCount} em falha · ${maintCount} em manutenção`;
+    if (elAlertsSub) {
+      elAlertsSub.textContent = alertsCount === 0 ? 'Nenhum alerta ativo' : `${failuresCount} em falha · ${maintCount} em manutenção`;
+      elAlertsSub.style.color = alertsCount === 0 ? '' : 'var(--red)';
+    }
 
     // Render Grouped Stations by Location
     const container = document.getElementById('estacoes-grouped-container');
@@ -2527,9 +2652,9 @@ class CapaxeroDashboard {
 
     if (list.length === 0) {
       container.innerHTML = `
-        <div style="background:rgba(255,255,255,0.03); border:1px dashed rgba(255,255,255,0.15); border-radius:16px; padding:40px; text-align:center; color:#8a97a7;">
+        <div style="background:rgba(var(--ink-rgb),0.03); border:1px dashed rgba(var(--ink-rgb),0.15); border-radius:16px; padding:40px; text-align:center; color:var(--text-muted);">
           <div style="font-size:32px; margin-bottom:10px;">${ICONS.shield}</div>
-          <div style="font-size:16px; font-weight:700; color:#fff; margin-bottom:6px;">Aguardando conexão de totens na rede</div>
+          <div style="font-size:16px; font-weight:700; color:var(--text); margin-bottom:6px;">Aguardando conexão de totens na rede</div>
           <div style="font-size:13px; max-width:560px; margin:0 auto; line-height:1.5;">Assim que uma estação de higienização se conectar ao servidor e enviar o primeiro heartbeat, ela aparecerá automaticamente aqui sob o perfil ADMIN e poderá ser repassada para outro dono.</div>
         </div>
       `;
@@ -2653,7 +2778,7 @@ class CapaxeroDashboard {
     document.getElementById('modal-cycle-pct').textContent = isRun ? (hasProgress ? `${s.pct}%` : '—') : (s.status === 'IDLE' ? 'Pronto' : '—');
     document.getElementById('modal-cycle-bar').style.width = hasProgress ? `${s.pct}%` : '0%';
     document.getElementById('modal-stat-door').textContent = s.trava;
-    document.getElementById('modal-stat-door').style.color = s.trava === 'Travada' ? '#00C566' : '#FF9100';
+    document.getElementById('modal-stat-door').style.color = s.trava === 'Travada' ? 'var(--green)' : 'var(--orange)';
     document.getElementById('modal-stat-rev').textContent = s.fatToday || s.fat || fmtBRL(0);
     document.getElementById('modal-stat-cycles').textContent = s.ciclosToday !== undefined ? s.ciclosToday : (s.ciclos || 0);
     document.getElementById('modal-current-owner-lbl').textContent = `Dono atual: ${s.dono}`;
@@ -2676,7 +2801,7 @@ class CapaxeroDashboard {
     const hasLiquidState = s.raw?.isLiquidLevelOk !== undefined;
     const liquidPct = hasLiquidPct ? Math.max(0, Math.min(100, rawPct)) : null;
     const isLiquidOk = hasLiquidState ? Boolean(s.raw.isLiquidLevelOk) : (hasLiquidPct ? liquidPct > 10 : null);
-    const liquidColor = isLiquidOk === null ? '#718096' : (isLiquidOk ? '#00C566' : '#FF3D57');
+    const liquidColor = isLiquidOk === null ? 'var(--text-dim)' : (isLiquidOk ? 'var(--green)' : 'var(--red)');
 
     if (uvText) {
       uvText.textContent = hasLiquidPct ? `${Math.round(liquidPct)}%` : (isLiquidOk === null ? '—' : (isLiquidOk ? 'OK' : 'BAIXO'));
@@ -2686,11 +2811,11 @@ class CapaxeroDashboard {
       uvSub.textContent = isLiquidOk === null
         ? 'Sem leitura do sensor'
         : (isLiquidOk ? '✓ Sensor: nível normal' : 'Sensor: nível baixo — reabastecer');
-      uvSub.style.color = isLiquidOk === null ? '#8a97a7' : (isLiquidOk ? '#7fb2dd' : '#FF6B7F');
+      uvSub.style.color = isLiquidOk === null ? 'var(--text-muted)' : (isLiquidOk ? 'var(--blue)' : 'var(--red)');
     }
     if (uvRing) {
       const fillDegrees = hasLiquidPct ? liquidPct * 3.6 : (isLiquidOk === null ? 0 : 360);
-      uvRing.style.background = `conic-gradient(${liquidColor} ${fillDegrees}deg, rgba(255,255,255,.09) 0deg)`;
+      uvRing.style.background = `conic-gradient(${liquidColor} ${fillDegrees}deg, rgba(var(--ink-rgb),.09) 0deg)`;
     }
 
     const stockUpdated = document.getElementById('modal-stock-updated-at');
@@ -2795,7 +2920,7 @@ class CapaxeroDashboard {
         <td class="mono muted">${new Date(t.occurredAt).toLocaleString('pt-BR')}</td>
         <td>${t.modeLabel || t.mode}</td>
         <td class="muted">${t.paymentMethod}</td>
-        <td class="mono" style="text-align:right; color:#00C566;">${fmtBRL(t.amountCents / 100)}</td>
+        <td class="mono" style="text-align:right; color:var(--green);">${fmtBRL(t.amountCents / 100)}</td>
       </tr>
     `).join('');
   }
@@ -2856,7 +2981,7 @@ class CapaxeroDashboard {
     const total = points.reduce((sum, point) => sum + point.value, 0);
 
     canvas.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Histórico diário de ciclos">
-      <defs><linearGradient id="cycleChartGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#00C566" stop-opacity=".34"/><stop offset="1" stop-color="#00C566" stop-opacity=".02"/></linearGradient></defs>
+      <defs><linearGradient id="cycleChartGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-opacity=".34" style="stop-color:var(--green)"/><stop offset="1" stop-opacity=".02" style="stop-color:var(--green)"/></linearGradient></defs>
       ${ticks}<path class="cycle-chart-area" d="${areaPath}"/><path class="cycle-chart-line" d="${linePath}"/>${dots}${labels}
     </svg>`;
     if (totalEl) totalEl.textContent = `${total} ciclo${total === 1 ? '' : 's'} no período`;
@@ -3214,7 +3339,7 @@ class CapaxeroDashboard {
     const tbody = document.getElementById('locais-tbody');
     if (tbody) {
       if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="${isAdmin ? 7 : 6}" style="text-align:center; padding:24px; color:#8a97a7;">Nenhum local cadastrado.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="${isAdmin ? 7 : 6}" style="text-align:center; padding:24px; color:var(--text-muted);">Nenhum local cadastrado.</td></tr>`;
       } else {
         tbody.innerHTML = list.map(l => {
           const locName = l.name || l.depotna || 'Ponto de Instalação';
@@ -3222,7 +3347,7 @@ class CapaxeroDashboard {
           return `
           <tr>
             <td class="mono accent">${l.depotno || 'LC'}</td>
-            <td style="font-weight:600; color:#fff;">${locName}</td>
+            <td style="font-weight:600; color:var(--text);">${locName}</td>
             <td class="muted">${l.address || '—'}</td>
             <td class="mono">${l.totemCount ? `${l.totemCount} totem(s)` : '—'}</td>
             <td class="mono green">${this.can('viewRevenue') ? fmtBRL(l.revenueToday || 0) : '—'}</td>
@@ -3247,7 +3372,7 @@ class CapaxeroDashboard {
     if (relocList) {
       const relocStations = this.getFilteredStations();
       if (relocStations.length === 0) {
-        relocList.innerHTML = `<div style="color:#8a97a7; font-size:12.5px;">Nenhuma máquina disponível para realocação.</div>`;
+        relocList.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px;">Nenhuma máquina disponível para realocação.</div>`;
       } else {
         relocList.innerHTML = relocStations.map(s => {
           const m = this.meta[s.status] || this.meta.IDLE;
@@ -3340,7 +3465,7 @@ class CapaxeroDashboard {
         resultsBox.innerHTML = results.map((r, i) => {
           const hasHouseNumber = Boolean(r.address?.house_number);
           const caveat = (queryHasNumber && !hasHouseNumber)
-            ? `<div style="font-size:10.5px; color:var(--brand-yellow); margin-top:3px;">Número não localizado no mapa — ponto aproximado da via, ajuste clicando no mapa</div>`
+            ? `<div style="font-size:10.5px; color:var(--accent-text); margin-top:3px;">Número não localizado no mapa — ponto aproximado da via, ajuste clicando no mapa</div>`
             : '';
           return `<div class="map-search-result" data-idx="${i}"><div>${r.display_name}</div>${caveat}</div>`;
         }).join('');
@@ -3361,7 +3486,7 @@ class CapaxeroDashboard {
           });
         });
       } catch (_) {
-        resultsBox.innerHTML = `<div class="map-search-result" style="cursor:default; color:#FF6B7F;">Erro ao buscar endereço. Tente novamente.</div>`;
+        resultsBox.innerHTML = `<div class="map-search-result" style="cursor:default; color:var(--red);">Erro ao buscar endereço. Tente novamente.</div>`;
       }
     };
 
@@ -3406,7 +3531,7 @@ class CapaxeroDashboard {
       const anyCleaning = stationsAqui.some(s => s.status === 'CLEANING');
       const currentStatus = hasTotem ? (anyCleaning ? 'CLEANING' : (anyOnline ? 'IDLE' : 'OFFLINE')) : (l.totemStatus || 'OFFLINE');
       const statusMeta = hasTotem ? (this.meta[currentStatus] || this.meta.OFFLINE) : null;
-      const pinColor = statusMeta ? statusMeta.color : '#FDCB24';
+      const pinColor = statusMeta ? statusMeta.color : 'var(--accent)';
       const isCleaning = anyCleaning;
       const machinesLabel = stationsAqui.length > 1
         ? `${stationsAqui.length} máquinas (${stationsAqui.map(s => this.meta[s.status]?.label || s.status).join(', ')})`
@@ -3549,7 +3674,7 @@ class CapaxeroDashboard {
     });
 
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:24px; color:#8a97a7;">Nenhuma ordem de manutenção encontrada.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:24px; color:var(--text-muted);">Nenhuma ordem de manutenção encontrada.</td></tr>`;
       return;
     }
 
@@ -3557,14 +3682,16 @@ class CapaxeroDashboard {
       const station = this.stations.find(s => s.devno === o.devno);
       return `
         <tr>
-          <td style="font-weight:600; color:#fff;">${o.totemName || station?.nome || o.devno}</td>
+          <td style="font-weight:600; color:var(--text);">${o.totemName || station?.nome || o.devno}</td>
           <td class="muted">${station?.local || '—'}</td>
           <td class="muted">${o.issueType || o.type || '—'}</td>
-          <td><span style="padding:4px 9px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(255,145,0,.16); color:#FFB454;">${o.priority || o.severity || 'Média'}</span></td>
+          <td><span style="padding:4px 9px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(var(--orange-rgb),.16); color:var(--orange);">${o.priority || o.severity || 'Média'}</span></td>
           <td class="muted">${o.message || '—'}</td>
           <td class="mono muted">${o.timestamp ? new Date(o.timestamp).toLocaleDateString() : '—'}</td>
+          <td>${this.omReportChip(o)}</td>
           <td><span class="status-chip ${o.resolved ? 'inactive' : 'active'}">${o.resolved ? 'Resolvida' : 'Aberta'}</span></td>
           <td style="text-align:right; white-space:nowrap;">
+            <button class="btn ${o.report ? 'btn-outline' : 'btn-primary'}" style="padding:6px 12px; font-size:11.5px; margin-right:6px;" data-report-id="${o.id}">${o.report ? 'Relatório' : 'Atendimento'}</button>
             <button class="btn btn-outline" style="padding:6px 12px; font-size:11.5px;" data-comments-id="${o.id}">Comentários${o.comments?.length ? ` (${o.comments.length})` : ''}</button>
             ${o.resolved ? '' : `<button class="btn btn-blue" style="padding:6px 12px; font-size:11.5px; margin-left:6px;" data-resolve-id="${o.id}">Resolver</button>`}
           </td>
@@ -3585,40 +3712,548 @@ class CapaxeroDashboard {
 
     if (route.length === 0) {
       el.innerHTML = `
-        <div style="text-align:center; padding:24px 12px; color:#8a97a7; font-size:12.5px;">
+        <div style="text-align:center; padding:24px 12px; color:var(--text-muted); font-size:12.5px;">
           Nenhuma parada cadastrada na rota semanal.<br>
           <span style="font-size:11.5px; opacity:.75;">Clique em "+ Adicionar Parada" para criar o seu roteiro manual de manutenção técnica.</span>
         </div>`;
       return;
     }
 
-    const priorityColor = { 'Alta': '#FF3D57', 'Média': '#FF9100', 'Baixa': '#5587B3' };
+    const priorityColor = { 'Alta': 'var(--red)', 'Média': 'var(--orange)', 'Baixa': 'var(--blue)' };
 
     el.innerHTML = route.map((item, i) => {
-      const color = priorityColor[item.priority] || '#7fb2dd';
+      const color = priorityColor[item.priority] || 'var(--blue)';
       return `
         <div style="display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--border);" data-route-id="${item.id}">
-          <div style="width:28px; height:28px; border-radius:50%; background:rgba(85,135,179,.15); border:1px solid rgba(85,135,179,.3); display:flex; align-items:center; justify-content:center; font-family:var(--font-mono); font-size:12px; font-weight:700; color:#7fb2dd; flex-shrink:0;">${i + 1}</div>
+          <div style="width:28px; height:28px; border-radius:50%; background:rgba(var(--blue-rgb),.15); border:1px solid rgba(var(--blue-rgb),.3); display:flex; align-items:center; justify-content:center; font-family:var(--font-num); font-size:12px; font-weight:700; color:var(--blue); flex-shrink:0;">${i + 1}</div>
           <div style="flex:1; min-width:0;">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <div style="font-weight:700; color:#fff; font-size:13.5px;">${item.title || 'Parada'}</div>
-              <span style="padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:700; background:${color}22; color:${color}; border:1px solid ${color}44;">${item.priority || 'Média'}</span>
-              ${item.dayOfWeek ? `<span style="padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:600; background:rgba(255,255,255,.07); color:#9cc6e8;">${item.dayOfWeek}</span>` : ''}
+              <div style="font-weight:700; color:var(--text); font-size:13.5px;">${item.title || 'Parada'}</div>
+              <span style="padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:700; background:color-mix(in srgb, ${color} 14%, transparent); color:${color}; border:1px solid color-mix(in srgb, ${color} 28%, transparent);">${item.priority || 'Média'}</span>
+              ${item.dayOfWeek ? `<span style="padding:2px 8px; border-radius:999px; font-size:10.5px; font-weight:600; background:rgba(var(--ink-rgb),.07); color:var(--blue);">${item.dayOfWeek}</span>` : ''}
             </div>
-            <div style="font-size:11.5px; color:#8a97a7; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
               ${item.location || 'Local não informado'}
-              ${item.technician ? ` · <span style="color:#e7edf4;">Técnico: ${item.technician}</span>` : ''}
-              ${item.notes ? ` · <span style="color:#FFB454;">Obs: ${item.notes}</span>` : ''}
+              ${item.technician ? ` · <span style="color:var(--text);">Técnico: ${item.technician}</span>` : ''}
+              ${item.notes ? ` · <span style="color:var(--orange);">Obs: ${item.notes}</span>` : ''}
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-            ${i > 0 ? `<button class="btn btn-outline" style="padding:3px 8px; font-size:11px; border-color:rgba(255,255,255,.15);" data-route-action="up" data-route-id="${item.id}" title="Subir na rota">▲</button>` : ''}
-            ${i < route.length - 1 ? `<button class="btn btn-outline" style="padding:3px 8px; font-size:11px; border-color:rgba(255,255,255,.15);" data-route-action="down" data-route-id="${item.id}" title="Descer na rota">▼</button>` : ''}
+            ${i > 0 ? `<button class="btn btn-outline" style="padding:3px 8px; font-size:11px; border-color:rgba(var(--ink-rgb),.15);" data-route-action="up" data-route-id="${item.id}" title="Subir na rota">▲</button>` : ''}
+            ${i < route.length - 1 ? `<button class="btn btn-outline" style="padding:3px 8px; font-size:11px; border-color:rgba(var(--ink-rgb),.15);" data-route-action="down" data-route-id="${item.id}" title="Descer na rota">▼</button>` : ''}
             <button class="btn btn-danger" style="padding:3px 8px; font-size:11px; margin-left:4px;" data-route-action="delete" data-route-id="${item.id}" title="Remover parada">✕</button>
           </div>
         </div>
       `;
     }).join('');
+  }
+
+  // --- Relatório de atendimento do técnico ---
+  omReportChip(om) {
+    const r = om.report;
+    if (!r) return `<span class="om-chip" data-tone="neutral">Sem relatório</span>`;
+    const meta = OM_OUTCOMES[r.outcome] || { label: 'Preenchido', tone: 'neutral' };
+    return `<span class="om-chip" data-tone="${meta.tone}" title="${escHtml(r.technician || '')}">${meta.label}</span>`;
+  }
+
+  setupOMReportForm() {
+    const form = document.getElementById('form-om-report');
+    if (!form) return;
+
+    const checklist = document.getElementById('omr-checklist');
+    const updateCheckCount = () => {
+      const boxes = checklist.querySelectorAll('input[type="checkbox"]');
+      const done = [...boxes].filter(b => b.checked).length;
+      document.getElementById('omr-check-count').textContent = `${done} de ${boxes.length}`;
+    };
+    checklist.addEventListener('change', updateCheckCount);
+
+    const updateDuration = () => {
+      const a = document.getElementById('omr-arrival').value;
+      const d = document.getElementById('omr-departure').value;
+      const el = document.getElementById('omr-duration');
+      if (!a || !d) { el.textContent = ''; el.classList.remove('is-error'); return; }
+      const mins = (Number(d.slice(0, 2)) * 60 + Number(d.slice(3))) - (Number(a.slice(0, 2)) * 60 + Number(a.slice(3)));
+      if (mins < 0) { el.textContent = 'A saída está antes da chegada.'; el.classList.add('is-error'); return; }
+      el.classList.remove('is-error');
+      el.textContent = `Tempo no local: ${Math.floor(mins / 60) ? `${Math.floor(mins / 60)} h ` : ''}${mins % 60} min`;
+    };
+    ['omr-arrival', 'omr-departure'].forEach(id => document.getElementById(id).addEventListener('input', updateDuration));
+
+    const updateCloseToggle = () => {
+      const om = (this.oms || []).find(o => o.id === this.activeOMReportId);
+      const outcome = form.querySelector('input[name="omr-outcome"]:checked')?.value;
+      const wrap = document.getElementById('omr-close-wrap');
+      const show = outcome === 'RESOLVIDO' && om && !om.resolved;
+      wrap.style.display = show ? '' : 'none';
+      if (!show) document.getElementById('omr-close').checked = false;
+    };
+    form.querySelectorAll('input[name="omr-outcome"]').forEach(r => r.addEventListener('change', updateCloseToggle));
+
+    document.getElementById('omr-add-part').addEventListener('click', () => {
+      this.addOMReportPartRow();
+      document.querySelector('#omr-parts .om-part-row:last-child input')?.focus();
+    });
+    document.getElementById('omr-parts').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remove-part]');
+      if (btn) btn.closest('.om-part-row').remove();
+    });
+
+    document.getElementById('omr-cancel').addEventListener('click', () => this.closeModal('om-report-modal'));
+    document.getElementById('omr-print').addEventListener('click', () => this.printOMReport());
+
+    this._omReportRefresh = () => { updateCheckCount(); updateDuration(); updateCloseToggle(); };
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!this.activeOMReportId) return;
+      const errBox = document.getElementById('omr-error');
+      const payload = this.readOMReportForm();
+      const missing = [];
+      if (!payload.technician) missing.push('o técnico responsável');
+      if (!payload.visitDate) missing.push('a data da visita');
+      if (!payload.cause) missing.push('a causa encontrada');
+      if (!payload.serviceDone) missing.push('o serviço executado');
+      if (!payload.outcome) missing.push('o resultado');
+      if (missing.length) {
+        const list = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} e ${missing[missing.length - 1]}` : missing[0];
+        errBox.textContent = `Preencha ${list}.`;
+        errBox.style.display = 'block';
+        return;
+      }
+      errBox.style.display = 'none';
+
+      const saveBtn = document.getElementById('omr-save');
+      saveBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/v1/admin/maintenance/${encodeURIComponent(this.activeOMReportId)}/report`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+          body: JSON.stringify(payload)
+        }).then(r => r.json());
+
+        if (res.success) {
+          this.showToast(res.message || 'Relatório salvo.');
+          this.closeModal('om-report-modal');
+          await this.fetchBackendData();
+        } else {
+          errBox.textContent = res.message || 'Não foi possível salvar o relatório.';
+          errBox.style.display = 'block';
+        }
+      } catch (_) {
+        errBox.textContent = 'Falha na comunicação com o servidor.';
+        errBox.style.display = 'block';
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+  }
+
+  addOMReportPartRow(part = {}) {
+    const wrap = document.getElementById('omr-parts');
+    if (!wrap) return;
+    const row = document.createElement('div');
+    row.className = 'om-part-row';
+    row.innerHTML = `
+      <input class="form-control" data-part="name" maxlength="120" placeholder="Peça ou material" value="${escHtml(part.name || '')}" aria-label="Peça ou material">
+      <input class="form-control" data-part="qty" type="number" min="1" max="999" value="${Number(part.qty) || 1}" aria-label="Quantidade">
+      <button type="button" class="om-part-remove" data-remove-part aria-label="Remover peça">✕</button>`;
+    wrap.appendChild(row);
+  }
+
+  readOMReportForm() {
+    const v = (id) => document.getElementById(id).value.trim();
+    const checklist = {};
+    document.querySelectorAll('#omr-checklist input[type="checkbox"]').forEach(b => { checklist[b.value] = b.checked; });
+    const parts = [...document.querySelectorAll('#omr-parts .om-part-row')]
+      .map(row => ({ name: row.querySelector('[data-part="name"]').value.trim(), qty: Number(row.querySelector('[data-part="qty"]').value) || 1 }))
+      .filter(p => p.name);
+    return {
+      technician: v('omr-technician'),
+      visitDate: v('omr-date'),
+      arrivalTime: v('omr-arrival'),
+      departureTime: v('omr-departure'),
+      cause: v('omr-cause'),
+      diagnosis: v('omr-diagnosis'),
+      serviceDone: v('omr-service'),
+      checklist,
+      parts,
+      sanitizerLiters: v('omr-liters'),
+      outcome: document.querySelector('input[name="omr-outcome"]:checked')?.value || '',
+      nextSteps: v('omr-next'),
+      closeOrder: document.getElementById('omr-close').checked
+    };
+  }
+
+  openOMReportModal(id) {
+    const om = (this.oms || []).find(o => o.id === id);
+    if (!om) return;
+    this.activeOMReportId = id;
+    const station = this.stations.find(s => s.devno === om.devno);
+    const r = om.report || {};
+    const assignee = om.assignee && om.assignee !== 'Não designar agora' ? om.assignee : '';
+
+    document.getElementById('om-report-code').textContent = `OM ${String(om.id).split('-').pop()} · aberta em ${om.timestamp ? new Date(om.timestamp).toLocaleDateString('pt-BR') : '—'}`;
+    document.getElementById('om-report-subtitle').textContent = `${om.totemName || station?.nome || om.devno} — ${station?.local || 'Local não informado'}`;
+    document.getElementById('om-report-issue').innerHTML = `
+      <span class="om-chip" data-tone="orange">${escHtml(om.priority || om.severity || 'Média')}</span>
+      <span class="om-chip" data-tone="neutral">${escHtml(om.issueType || 'Outro')}</span>
+      <p>${escHtml(om.message || 'Sem descrição informada na abertura.')}</p>`;
+
+    // Sugestões de técnicos: quem já preencheu relatórios ou foi designado antes
+    const names = new Set((this.oms || []).flatMap(o => [o.report?.technician, o.assignee]).filter(n => n && n !== 'Não designar agora'));
+    document.getElementById('omr-technician-list').innerHTML = [...names].map(n => `<option value="${escHtml(n)}"></option>`).join('');
+
+    const now = new Date();
+    document.getElementById('omr-technician').value = r.technician || assignee || '';
+    document.getElementById('omr-date').value = r.visitDate || toISODateLocal(now);
+    document.getElementById('omr-date').max = toISODateLocal(now);
+    document.getElementById('omr-arrival').value = r.arrivalTime || '';
+    document.getElementById('omr-departure').value = r.departureTime || '';
+    document.getElementById('omr-cause').value = r.cause || '';
+    document.getElementById('omr-diagnosis').value = r.diagnosis || '';
+    document.getElementById('omr-service').value = r.serviceDone || '';
+    document.getElementById('omr-liters').value = r.sanitizerLiters ?? '';
+    document.getElementById('omr-next').value = r.nextSteps || '';
+    document.querySelectorAll('#omr-checklist input[type="checkbox"]').forEach(b => { b.checked = r.checklist?.[b.value] === true; });
+    document.querySelectorAll('input[name="omr-outcome"]').forEach(radio => { radio.checked = radio.value === r.outcome; });
+    document.getElementById('omr-close').checked = false;
+
+    const parts = document.getElementById('omr-parts');
+    parts.innerHTML = '';
+    (r.parts || []).forEach(part => this.addOMReportPartRow(part));
+
+    const meta = document.getElementById('omr-meta');
+    const fmtDT = (iso) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    meta.textContent = om.report
+      ? `Preenchido por ${r.createdBy} em ${fmtDT(r.createdAt)}${r.updatedAt !== r.createdAt ? ` · última edição por ${r.updatedBy} em ${fmtDT(r.updatedAt)}` : ''}${om.resolved && om.resolvedAt ? ` · OM encerrada em ${fmtDT(om.resolvedAt)}` : ''}`
+      : '';
+    document.getElementById('omr-print').style.display = om.report ? '' : 'none';
+    document.getElementById('omr-error').style.display = 'none';
+    document.getElementById('omr-save').textContent = om.report ? 'Salvar alterações' : 'Salvar relatório';
+
+    this._omReportRefresh?.();
+    this.openModal('om-report-modal');
+    document.querySelector('#om-report-modal .modal-box').scrollTop = 0;
+  }
+
+  printOMReport() {
+    const om = (this.oms || []).find(o => o.id === this.activeOMReportId);
+    if (!om?.report) return;
+    const r = om.report;
+    const station = this.stations.find(s => s.devno === om.devno);
+    const e = escHtml;
+    const fmtDate = (iso) => iso ? iso.split('-').reverse().join('/') : '—';
+    const checklistHtml = OM_CHECKLIST_LABELS.map(([key, label]) => `<li>${r.checklist?.[key] ? '☑' : '☐'} ${label}</li>`).join('');
+    const partsHtml = (r.parts || []).length
+      ? `<table><tr><th>Peça / material</th><th>Qtd.</th></tr>${r.parts.map(p => `<tr><td>${e(p.name)}</td><td>${p.qty}</td></tr>`).join('')}</table>`
+      : '<p class="muted">Nenhuma peça utilizada.</p>';
+
+    const w = window.open('', '_blank', 'width=760,height=900');
+    if (!w) { this.showToast('Permita pop-ups para imprimir o relatório.', 'warn'); return; }
+    w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório de atendimento — ${e(om.totemName || om.devno)}</title>
+      <style>
+        body { font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; color: #1d1d1f; margin: 32px; font-size: 13px; line-height: 1.5; }
+        h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 14px; margin: 22px 0 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+        .muted { color: #6e6e73; } .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
+        ul { list-style: none; padding: 0; columns: 2; margin: 0; } table { width: 100%; border-collapse: collapse; }
+        th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #eee; } th { color: #6e6e73; font-weight: 600; }
+        .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; } .sign div { border-top: 1px solid #1d1d1f; padding-top: 6px; text-align: center; }
+        p { margin: 0 0 6px; white-space: pre-wrap; }
+      </style></head><body>
+      <h1>Relatório de atendimento técnico</h1>
+      <p class="muted">Capaxero Cloud · OM ${e(String(om.id).split('-').pop())} · aberta em ${om.timestamp ? new Date(om.timestamp).toLocaleDateString('pt-BR') : '—'}</p>
+      <h2>Máquina</h2>
+      <div class="grid"><div><b>Máquina:</b> ${e(om.totemName || station?.nome || om.devno)}</div><div><b>Local:</b> ${e(station?.local || '—')}</div>
+      <div><b>Problema relatado:</b> ${e(om.issueType || '—')} (${e(om.priority || 'Média')})</div><div><b>Descrição:</b> ${e(om.message || '—')}</div></div>
+      <h2>Visita</h2>
+      <div class="grid"><div><b>Técnico:</b> ${e(r.technician)}</div><div><b>Data:</b> ${fmtDate(r.visitDate)}</div>
+      <div><b>Chegada:</b> ${e(r.arrivalTime || '—')}</div><div><b>Saída:</b> ${e(r.departureTime || '—')}</div></div>
+      <h2>Diagnóstico</h2><p><b>Causa:</b> ${e(r.cause)}</p><p>${e(r.diagnosis || '—')}</p>
+      <h2>Checklist</h2><ul>${checklistHtml}</ul>
+      <h2>Serviço executado</h2><p>${e(r.serviceDone)}</p>
+      ${partsHtml}
+      ${r.sanitizerLiters != null ? `<p><b>Sanitizante reabastecido:</b> ${String(r.sanitizerLiters).replace('.', ',')} L</p>` : ''}
+      <h2>Resultado</h2><p><b>${e(OM_OUTCOMES[r.outcome]?.label || '—')}</b></p><p>${e(r.nextSteps || '')}</p>
+      <div class="sign"><div>${e(r.technician)}<br><span class="muted">Técnico responsável</span></div><div>&nbsp;<br><span class="muted">Responsável pelo local</span></div></div>
+      </body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 250);
+  }
+
+  // --- CONTROLE DE INSUMOS POR MÁQUINA ---
+  async loadSupplies() {
+    try {
+      const res = await fetch('/api/v1/admin/supplies', { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
+      if (res.success) {
+        this.supplies = res.data;
+        this.renderSupplies();
+      } else {
+        this.showToast(res.message || 'Não foi possível carregar os insumos.', 'err');
+      }
+    } catch (_) {
+      this.showToast('Falha na comunicação com o servidor.', 'err');
+    }
+  }
+
+  supplyMachineLabel(devno) {
+    const st = this.stations.find(s => s.devno === devno);
+    const m = this.supplies?.machines.find(x => x.devno === devno);
+    return { name: st?.nome || m?.name || devno, local: st?.local || '' };
+  }
+
+  renderSupplies() {
+    const data = this.supplies || { catalog: [], machines: [], history: [] };
+    const machines = data.machines.filter(m => this.matchesOwnershipFilter(this.stations.find(s => s.devno === m.devno)?.raw?.owner_id));
+    const active = machines.flatMap(m => m.installs);
+    const catalog = data.catalog.filter(c => c.active);
+
+    // KPIs
+    const withCost = machines.map(m => m.installs.reduce((sum, i) => sum + (i.costPerWash || 0), 0)).filter(v => v > 0);
+    const machinesWithSupply = machines.filter(m => m.installs.length).length;
+    document.getElementById('sup-kpi-active').textContent = active.length;
+    document.getElementById('sup-kpi-active-sub').textContent = machinesWithSupply
+      ? `em ${machinesWithSupply} máquina${machinesWithSupply === 1 ? '' : 's'}`
+      : 'em nenhuma máquina';
+    document.getElementById('sup-kpi-washes').textContent = fmtNum(active.reduce((sum, i) => sum + (i.washes || 0), 0), 0);
+    document.getElementById('sup-kpi-cost').textContent = withCost.length ? fmtBRL(withCost.reduce((a, b) => a + b, 0) / withCost.length) : '—';
+    document.getElementById('sup-kpi-cost-sub').textContent = withCost.length ? 'média por máquina, somando os insumos' : 'aparece após a primeira troca';
+    document.getElementById('sup-kpi-low').textContent = active.filter(i => i.remainingPct != null && i.remainingPct <= 15).length;
+
+    // Cartões por máquina
+    const grid = document.getElementById('sup-machines');
+    document.getElementById('sup-machines-sub').textContent = `${machines.length} máquina${machines.length === 1 ? '' : 's'}`;
+    if (!machines.length) {
+      grid.innerHTML = `<div class="sup-empty">Nenhuma máquina disponível para o seu perfil.</div>`;
+    } else {
+      grid.innerHTML = machines.map(m => {
+        const { name, local } = this.supplyMachineLabel(m.devno);
+        const rows = m.installs.map(i => {
+          const pct = i.remainingPct;
+          const tone = pct == null ? 'neutral' : (pct <= 15 ? 'red' : (pct <= 35 ? 'orange' : 'green'));
+          const modes = Object.entries(i.byMode || {}).filter(([, n]) => n > 0)
+            .map(([k, n]) => `${({ BASICA: 'Básica', INTERMEDIARIA: 'Interm.', AVANCADA: 'Avançada' })[k] || k} ${n}`).join(' · ');
+          return `
+            <div class="sup-install" data-tone="${tone}">
+              <div class="sup-install-top">
+                <div style="min-width:0;">
+                  <div class="sup-install-name">${escHtml(i.supplyName)}</div>
+                  <div class="sup-install-meta">Desde ${fmtShortDate(i.installedAt)}${i.quantity ? ` · ${fmtNum(i.quantity, 3)} ${escHtml(i.unit)}` : ''}<span class="revenue-only">${i.price != null ? ` · ${fmtBRL(i.price)}` : ''}</span></div>
+                </div>
+                <div class="sup-install-count"><b>${fmtNum(i.washes, 0)}</b><span>lavage${i.washes === 1 ? 'm' : 'ns'}</span></div>
+              </div>
+              <div class="sup-bar"><span style="width:${pct == null ? 0 : pct}%"></span></div>
+              <div class="sup-install-foot">
+                <span>${pct == null ? 'Sem estimativa até a primeira troca' : `~${pct}% restante · rende ~${fmtNum(i.expectedWashes, 0)} lavagens`}</span>
+                ${i.costPerWash != null ? `<span class="revenue-only">${fmtBRL(i.costPerWash)}/lavagem</span>` : ''}
+              </div>
+              ${modes ? `<div class="sup-install-modes">${modes}</div>` : ''}
+              <div class="sup-install-actions">
+                <button class="btn btn-primary om-btn-sm" data-sup-replace="${i.id}">Trocar insumo</button>
+                <button class="btn btn-outline om-btn-sm" data-sup-remove="${i.id}">Retirar</button>
+              </div>
+            </div>`;
+        }).join('');
+        return `
+          <div class="sup-machine">
+            <div class="sup-machine-head">
+              <div style="min-width:0;">
+                <div class="sup-machine-name">${escHtml(name)}</div>
+                <div class="sup-machine-local">${escHtml(local || m.devno)}</div>
+              </div>
+              <button class="btn btn-outline om-btn-sm" data-sup-add="${escHtml(m.devno)}">+ Insumo</button>
+            </div>
+            ${rows || '<div class="sup-empty">Nenhum insumo sendo acompanhado nesta máquina.</div>'}
+          </div>`;
+      }).join('');
+    }
+
+    // Catálogo
+    const hist = data.history;
+    const catBody = document.getElementById('sup-catalog-tbody');
+    catBody.innerHTML = catalog.length ? catalog.map(c => {
+      const done = hist.filter(h => h.supplyId === c.id && h.washes > 0);
+      const avgWashes = done.length ? done.reduce((a, h) => a + h.washes, 0) / done.length : null;
+      const avgCost = done.length ? done.reduce((a, h) => a + (h.costPerWash || 0), 0) / done.length : null;
+      return `
+        <tr>
+          <td style="font-weight:600;">${escHtml(c.name)}</td>
+          <td class="muted">${c.packageSize ? `${fmtNum(c.packageSize, 3)} ${escHtml(c.unit)}` : escHtml(c.unit)}</td>
+          <td class="revenue-only">${c.price != null ? fmtBRL(c.price) : '—'}</td>
+          <td class="muted">${avgWashes ? `~${fmtNum(avgWashes, 0)} lavagens` : '—'}</td>
+          <td class="revenue-only">${avgCost ? fmtBRL(avgCost) : '—'}</td>
+          <td><span class="om-chip" data-tone="${c.ownerId ? 'blue' : 'neutral'}">${c.ownerId ? 'Suas máquinas' : 'Rede toda'}</span></td>
+          <td style="text-align:right; white-space:nowrap;">
+            ${c.editable ? `<button class="btn btn-outline om-btn-sm" data-sup-edit="${c.id}">Editar</button>
+            <button class="btn btn-danger om-btn-sm" data-sup-delete="${c.id}" style="margin-left:4px;">Remover</button>` : '<span class="muted" style="font-size:12px;">—</span>'}
+          </td>
+        </tr>`;
+    }).join('') : `<tr><td colspan="7" class="sup-empty-cell">Nenhum insumo cadastrado. ${this.isEmployee() ? 'Peça ao dono para cadastrar.' : 'Clique em "+ Novo insumo" para começar.'}</td></tr>`;
+
+    // Histórico
+    const visibleDevnos = new Set(machines.map(m => m.devno));
+    const history = hist.filter(h => visibleDevnos.has(h.devno));
+    document.getElementById('sup-history-count').textContent = history.length;
+    const histBody = document.getElementById('sup-history-tbody');
+    histBody.innerHTML = history.length ? history.map(h => `
+      <tr>
+        <td style="font-weight:600;">${escHtml(this.supplyMachineLabel(h.devno).name)}</td>
+        <td>${escHtml(h.supplyName)}</td>
+        <td class="muted">${fmtShortDate(h.installedAt)} – ${fmtShortDate(h.replacedAt)}</td>
+        <td style="font-weight:600; font-variant-numeric:tabular-nums;">${fmtNum(h.washes, 0)}</td>
+        <td class="muted">${h.consumptionPerWash != null ? `${fmtNum(h.consumptionPerWash, 3)} ${escHtml(h.unit)}` : '—'}</td>
+        <td class="revenue-only">${h.price != null ? fmtBRL(h.price) : '—'}</td>
+        <td class="revenue-only">${h.costPerWash != null ? fmtBRL(h.costPerWash) : '—'}</td>
+        <td class="muted">${escHtml(h.replacedBy || '—')}</td>
+      </tr>`).join('') : `<tr><td colspan="8" class="sup-empty-cell">As trocas registradas aparecem aqui, com quantas lavagens cada insumo rendeu.</td></tr>`;
+  }
+
+  setupSupplies() {
+    const page = document.getElementById('page-insumos');
+    if (!page) return;
+
+    document.addEventListener('click', (e) => {
+      const closer = e.target.closest('[data-close-modal]');
+      if (closer) this.closeModal(closer.dataset.closeModal);
+    });
+
+    document.getElementById('btn-supplies-refresh').addEventListener('click', () => this.loadSupplies());
+    document.getElementById('btn-supply-install').addEventListener('click', () => this.openSupplyInstallModal());
+    document.getElementById('btn-supply-new').addEventListener('click', () => this.openSupplyModal());
+
+    page.addEventListener('click', async (e) => {
+      const t = e.target.closest('button');
+      if (!t) return;
+      if (t.dataset.supAdd) return this.openSupplyInstallModal({ devno: t.dataset.supAdd });
+      if (t.dataset.supReplace) {
+        const inst = this.supplies?.machines.flatMap(m => m.installs).find(i => i.id === t.dataset.supReplace);
+        if (inst) this.openSupplyInstallModal({ devno: inst.devno, supplyId: inst.supplyId });
+        return;
+      }
+      if (t.dataset.supEdit) return this.openSupplyModal(this.supplies?.catalog.find(c => c.id === t.dataset.supEdit));
+      if (t.dataset.supRemove) {
+        const inst = this.supplies?.machines.flatMap(m => m.installs).find(i => i.id === t.dataset.supRemove);
+        if (!inst || !confirm(`Retirar "${inst.supplyName}" desta máquina?\n\nO contador (${inst.washes} lavagens) vai para o histórico e para de contar.`)) return;
+        return this.supplyRequest('POST', `/installs/${encodeURIComponent(inst.id)}/remove`);
+      }
+      if (t.dataset.supDelete) {
+        const sup = this.supplies?.catalog.find(c => c.id === t.dataset.supDelete);
+        if (!sup || !confirm(`Remover "${sup.name}" do catálogo?\n\nEle deixa de ser contado nas máquinas, mas o histórico de trocas é mantido.`)) return;
+        return this.supplyRequest('DELETE', `/${encodeURIComponent(sup.id)}`);
+      }
+    });
+
+    // Cadastro / edição do catálogo
+    document.getElementById('form-supply').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById('sup-name').value.trim(),
+        unit: document.getElementById('sup-unit').value,
+        packageSize: parseBRNumber(document.getElementById('sup-package').value),
+        price: parseBRNumber(document.getElementById('sup-price').value)
+      };
+      const err = document.getElementById('sup-error');
+      if (!body.name) { err.textContent = 'Informe o nome do insumo.'; err.style.display = 'block'; return; }
+      const ok = await this.supplyRequest(this.editingSupplyId ? 'PUT' : 'POST', this.editingSupplyId ? `/${encodeURIComponent(this.editingSupplyId)}` : '', body, err);
+      if (ok) this.closeModal('supply-modal');
+    });
+
+    // Colocar / trocar insumo
+    const selMachine = document.getElementById('sup-inst-machine');
+    const selSupply = document.getElementById('sup-inst-supply');
+    const syncInstallForm = (fillDefaults) => {
+      const sup = this.supplies?.catalog.find(c => c.id === selSupply.value);
+      const current = this.supplies?.machines.find(m => m.devno === selMachine.value)?.installs.find(i => i.supplyId === selSupply.value);
+      document.getElementById('sup-inst-unit').textContent = sup ? `(${sup.unit})` : '';
+      if (fillDefaults && sup) {
+        document.getElementById('sup-inst-qty').value = sup.packageSize != null ? String(sup.packageSize).replace('.', ',') : '';
+        document.getElementById('sup-inst-price').value = sup.price != null ? sup.price.toFixed(2).replace('.', ',') : '';
+      }
+      const note = document.getElementById('sup-inst-replace');
+      note.hidden = !current;
+      if (current) note.innerHTML = `<b>Isto registra uma troca.</b> O ${escHtml(current.supplyName)} atual fez <b>${fmtNum(current.washes, 0)} lavage${current.washes === 1 ? 'm' : 'ns'}</b> desde ${fmtShortDate(current.installedAt)} e vai para o histórico.`;
+      document.getElementById('sup-inst-title').textContent = current ? 'Trocar insumo' : 'Colocar insumo';
+      document.getElementById('sup-inst-save').textContent = current ? 'Registrar troca' : 'Confirmar';
+    };
+    selMachine.addEventListener('change', () => syncInstallForm(false));
+    selSupply.addEventListener('change', () => syncInstallForm(true));
+    this._syncSupplyInstallForm = syncInstallForm;
+
+    document.getElementById('form-supply-install').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('sup-inst-error');
+      if (!selMachine.value || !selSupply.value) { err.textContent = 'Escolha a máquina e o insumo.'; err.style.display = 'block'; return; }
+      const ok = await this.supplyRequest('POST', '/install', {
+        devno: selMachine.value,
+        supplyId: selSupply.value,
+        quantity: parseBRNumber(document.getElementById('sup-inst-qty').value),
+        price: parseBRNumber(document.getElementById('sup-inst-price').value),
+        notes: document.getElementById('sup-inst-notes').value.trim()
+      }, err);
+      if (ok) this.closeModal('supply-install-modal');
+    });
+  }
+
+  // Chamada à API de insumos; recarrega a aba no sucesso. Devolve true/false.
+  async supplyRequest(method, url, body, errBox) {
+    if (errBox) errBox.style.display = 'none';
+    try {
+      const res = await fetch(`/api/v1/admin/supplies${url}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+        body: body ? JSON.stringify(body) : undefined
+      }).then(r => r.json());
+      if (!res.success) {
+        if (errBox) { errBox.textContent = res.message || 'Não foi possível salvar.'; errBox.style.display = 'block'; }
+        else this.showToast(res.message || 'Não foi possível concluir.', 'err');
+        return false;
+      }
+      this.showToast(res.message || 'Pronto.');
+      await this.loadSupplies();
+      return true;
+    } catch (_) {
+      if (errBox) { errBox.textContent = 'Falha na comunicação com o servidor.'; errBox.style.display = 'block'; }
+      else this.showToast('Falha na comunicação com o servidor.', 'err');
+      return false;
+    }
+  }
+
+  openSupplyModal(supply = null) {
+    this.editingSupplyId = supply?.id || null;
+    document.getElementById('supply-modal-title').textContent = supply ? 'Editar insumo' : 'Novo insumo';
+    document.getElementById('sup-name').value = supply?.name || '';
+    document.getElementById('sup-unit').value = supply?.unit || 'L';
+    document.getElementById('sup-package').value = supply?.packageSize != null ? String(supply.packageSize).replace('.', ',') : '';
+    document.getElementById('sup-price').value = supply?.price != null ? supply.price.toFixed(2).replace('.', ',') : '';
+    document.getElementById('sup-error').style.display = 'none';
+    this.openModal('supply-modal');
+    setTimeout(() => document.getElementById('sup-name').focus(), 50);
+  }
+
+  openSupplyInstallModal({ devno = '', supplyId = '' } = {}) {
+    const data = this.supplies || { catalog: [], machines: [] };
+    const catalog = data.catalog.filter(c => c.active);
+    if (!catalog.length) {
+      this.showToast(this.isEmployee() ? 'Nenhum insumo cadastrado. Peça ao dono para cadastrar.' : 'Cadastre um insumo no catálogo primeiro.', 'warn');
+      if (!this.isEmployee()) this.openSupplyModal();
+      return;
+    }
+    const selMachine = document.getElementById('sup-inst-machine');
+    const selSupply = document.getElementById('sup-inst-supply');
+    selMachine.innerHTML = `<option value="">Selecione a máquina…</option>` + data.machines.map(m => {
+      const { name, local } = this.supplyMachineLabel(m.devno);
+      return `<option value="${escHtml(m.devno)}">${escHtml(name)}${local ? ` — ${escHtml(local)}` : ''}</option>`;
+    }).join('');
+    selSupply.innerHTML = `<option value="">Selecione o insumo…</option>` + catalog.map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('');
+    selMachine.value = devno;
+    selSupply.value = supplyId;
+    document.getElementById('sup-inst-notes').value = '';
+    document.getElementById('sup-inst-qty').value = '';
+    document.getElementById('sup-inst-price').value = '';
+    document.getElementById('sup-inst-error').style.display = 'none';
+    this._syncSupplyInstallForm?.(true);
+    this.openModal('supply-install-modal');
   }
 
   openOMCommentsModal(id) {
@@ -3635,14 +4270,14 @@ class CapaxeroDashboard {
     if (list) {
       const comments = om.comments || [];
       list.innerHTML = comments.length === 0
-        ? `<div style="text-align:center; padding:14px; color:#8a97a7; font-size:12.5px;">Nenhum comentário ainda.</div>`
+        ? `<div style="text-align:center; padding:14px; color:var(--text-muted); font-size:12.5px;">Nenhum comentário ainda.</div>`
         : comments.map(c => `
-          <div style="background:rgba(255,255,255,.04); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+          <div style="background:rgba(var(--ink-rgb),.04); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
             <div style="display:flex; justify-content:space-between; gap:10px; margin-bottom:4px;">
-              <span style="font-size:12px; font-weight:700; color:#FFB454;">${c.author}</span>
-              <span style="font-size:10.5px; color:#5f7186; font-family:var(--font-mono);">${new Date(c.timestamp).toLocaleString()}</span>
+              <span style="font-size:12px; font-weight:700; color:var(--orange);">${c.author}</span>
+              <span style="font-size:10.5px; color:var(--text-dim); font-family:var(--font-num);">${new Date(c.timestamp).toLocaleString()}</span>
             </div>
-            <div style="font-size:12.5px; color:#e7edf4; white-space:pre-wrap;">${c.text}</div>
+            <div style="font-size:12.5px; color:var(--text); white-space:pre-wrap;">${c.text}</div>
           </div>
         `).join('');
     }
@@ -3681,7 +4316,7 @@ class CapaxeroDashboard {
 
     if (elTotalRev) elTotalRev.textContent = fmtBRL(totalRev);
     if (elTotalCycles) elTotalCycles.textContent = totalCyc;
-    if (elActiveTotems) elActiveTotems.innerHTML = `${activeTotems}<span style="color:#8a97a7">/${filteredStations.length}</span>`;
+    if (elActiveTotems) elActiveTotems.innerHTML = `${activeTotems}<span style="color:var(--text-muted)">/${filteredStations.length}</span>`;
     if (elOpenOms) elOpenOms.textContent = openOms;
     if (elOmsCountHead) elOmsCountHead.textContent = `${openOms} em aberto`;
     if (elPeriodTotal) elPeriodTotal.textContent = `${fmtBRL(totalRev)} no período`;
@@ -3719,6 +4354,7 @@ class CapaxeroDashboard {
     const minS = 0;
     const py = v => H - 14 - (v - minS) / (maxS - minS || 1) * (H - 40);
     const pts = serieRaw.map((v, i) => ({ x: px(i), y: py(v), v, label: dias[i] }));
+    const dotR = pts.length > 31 ? 1.8 : 3.5;
 
     let linePath = '';
     pts.forEach((p, i) => {
@@ -3750,14 +4386,17 @@ class CapaxeroDashboard {
     if (elSvgGrid) {
       elSvgGrid.innerHTML = [0, 0.25, 0.5, 0.75, 1].map(t => {
         const y = 14 + t * (H - 40);
-        return `<line x1="0" x2="720" y1="${y}" y2="${y}" stroke="rgba(255,255,255,.06)" stroke-width="1"></line>`;
+        return `<line x1="0" x2="720" y1="${y}" y2="${y}" stroke-width="1" style="stroke:rgba(var(--ink-rgb),.06)"></line>`;
       }).join('');
     }
     if (elSvgPts) {
-      elSvgPts.innerHTML = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="#0c0e11" stroke="#00C566" stroke-width="2"><title>${p.label}: ${fmtBRL(p.v)}</title></circle>`).join('');
+      elSvgPts.innerHTML = pts.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${dotR}" stroke-width="${dotR > 2 ? 2 : 1.5}" style="fill:var(--surface); stroke:var(--green)"><title>${p.label}: ${fmtBRL(p.v)}</title></circle>`).join('');
     }
+    const labelEvery = pts.length > 10 ? Math.ceil(pts.length / 8) : 1;
+    // Mostra um rótulo a cada N dias e o último, se não colar no anterior
+    const axisLabel = (label, i, total) => (i % labelEvery === 0 || (i === total - 1 && i % labelEvery >= labelEvery / 2)) ? label : '';
     if (elXAxis) {
-      elXAxis.innerHTML = pts.map(p => `<span>${p.label}</span>`).join('');
+      elXAxis.innerHTML = pts.map((p, i) => `<span>${axisLabel(p.label, i, pts.length)}</span>`).join('');
     }
 
     // --- 1B. GRÁFICO DE HISTÓRICO DE CICLOS (Volume) ---
@@ -3802,14 +4441,14 @@ class CapaxeroDashboard {
     if (elCyclesSvgGrid) {
       elCyclesSvgGrid.innerHTML = [0, 0.25, 0.5, 0.75, 1].map(t => {
         const y = 14 + t * (H - 40);
-        return `<line x1="0" x2="720" y1="${y}" y2="${y}" stroke="rgba(255,255,255,.06)" stroke-width="1"></line>`;
+        return `<line x1="0" x2="720" y1="${y}" y2="${y}" stroke-width="1" style="stroke:rgba(var(--ink-rgb),.06)"></line>`;
       }).join('');
     }
     if (elCyclesSvgPts) {
-      elCyclesSvgPts.innerHTML = ptsCycles.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="#0c0e11" stroke="#7fb2dd" stroke-width="2"><title>${p.label}: ${p.v} ciclo(s)</title></circle>`).join('');
+      elCyclesSvgPts.innerHTML = ptsCycles.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${dotR}" stroke-width="${dotR > 2 ? 2 : 1.5}" style="fill:var(--surface); stroke:var(--blue)"><title>${p.label}: ${p.v} ciclo(s)</title></circle>`).join('');
     }
     if (elCyclesXAxis) {
-      elCyclesXAxis.innerHTML = ptsCycles.map(p => `<span>${p.label}</span>`).join('');
+      elCyclesXAxis.innerHTML = ptsCycles.map((p, i) => `<span>${axisLabel(p.label, i, ptsCycles.length)}</span>`).join('');
     }
 
     // 2. Ranking por Máquina — faturamento real do período
@@ -3825,7 +4464,7 @@ class CapaxeroDashboard {
       });
       const sorted = Object.values(maqMap).sort((a, b) => b.fat - a.fat);
       if (sorted.length === 0) {
-        elRankMaq.innerHTML = `<div style="color:#8a97a7; font-size:12.5px; padding:12px; text-align:center;">Nenhuma transação no período selecionado.</div>`;
+        elRankMaq.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px; padding:12px; text-align:center;">Nenhuma transação no período selecionado.</div>`;
       } else {
         const maxVal = sorted[0]?.fat || 1;
         elRankMaq.innerHTML = sorted.map((m, idx) => `
@@ -3862,19 +4501,19 @@ class CapaxeroDashboard {
 
       const donosArr = Object.values(donosMap).sort((a, b) => b.fat - a.fat);
       if (donosArr.length === 0) {
-        elRankDono.innerHTML = `<div style="color:#8a97a7; font-size:12.5px; padding:12px; text-align:center;">Nenhuma transação no período selecionado.</div>`;
+        elRankDono.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px; padding:12px; text-align:center;">Nenhuma transação no período selecionado.</div>`;
       } else {
         const maxD = Math.max(...donosArr.map(d => d.fat), 1);
         elRankDono.innerHTML = donosArr.map(d => `
           <div class="rank-item">
             <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:5px;">
-              <span style="color:#c8d2de; font-weight:600;">${d.name}</span>
-              <span style="font-family:var(--font-mono); color:#FDCB24; font-weight:700;">${fmtBRL(d.fat)}</span>
+              <span style="color:var(--text-soft); font-weight:600;">${d.name}</span>
+              <span style="font-family:var(--font-num); color:var(--accent-text); font-weight:700;">${fmtBRL(d.fat)}</span>
             </div>
-            <div style="height:8px; border-radius:999px; background:rgba(255,255,255,.07); overflow:hidden;">
-              <div style="height:100%; width:${d.fat > 0 ? Math.max(8, Math.round((d.fat / maxD) * 100)) : 0}%; background:linear-gradient(90deg,#8a6a00,#FDCB24); border-radius:999px;"></div>
+            <div style="height:8px; border-radius:999px; background:rgba(var(--ink-rgb),.07); overflow:hidden;">
+              <div style="height:100%; width:${d.fat > 0 ? Math.max(8, Math.round((d.fat / maxD) * 100)) : 0}%; background:linear-gradient(90deg,color-mix(in srgb, var(--accent) 55%, transparent),var(--accent)); border-radius:999px;"></div>
             </div>
-            <div style="font-size:11px; color:#6d7a8a; margin-top:4px;">${d.totemCount || 1} máquina(s) · ${d.txCount} lavagem(ns)</div>
+            <div style="font-size:11px; color:var(--text-dim); margin-top:4px;">${d.totemCount || 1} máquina(s) · ${d.txCount} lavagem(ns)</div>
           </div>
         `).join('');
       }
@@ -3894,9 +4533,9 @@ class CapaxeroDashboard {
       const maxModeCyc = Math.max(basicCount, interCount, advCount, 1);
 
       const plans = [
-        { label: 'Básica', count: basicCount, color: '#5587B3' },
-        { label: 'Intermediária', count: interCount, color: '#1B3864' },
-        { label: 'Avançada', count: advCount, color: '#FDCB24' }
+        { label: 'Básica', count: basicCount, color: 'var(--blue)' },
+        { label: 'Intermediária', count: interCount, color: 'var(--indigo)' },
+        { label: 'Avançada', count: advCount, color: 'var(--accent)' }
       ];
 
       elPlanoBars.innerHTML = plans.map(p => {
@@ -3904,9 +4543,9 @@ class CapaxeroDashboard {
         const heightPct = (totalModeCyc > 0 && p.count > 0) ? Math.max(8, Math.round((p.count / maxModeCyc) * 100)) : 0;
         return `
           <div style="flex:1; display:flex; flex-direction:column; align-items:center; gap:8px; height:100%; justify-content:flex-end;">
-            <div style="font-family:var(--font-mono); font-size:12px; font-weight:700; color:#fff;">${p.count} <span style="font-size:10.5px; color:#8a97a7;">(${pct}%)</span></div>
+            <div style="font-family:var(--font-num); font-size:12px; font-weight:700; color:var(--text);">${p.count} <span style="font-size:10.5px; color:var(--text-muted);">(${pct}%)</span></div>
             <div style="width:100%; max-width:54px; border-radius:6px 6px 0 0; background:${p.color}; height:${heightPct}%; transition:height .3s ease;"></div>
-            <span style="font-size:11.5px; color:#b7c2d0; font-weight:600;">${p.label}</span>
+            <span style="font-size:11.5px; color:var(--text-soft); font-weight:600;">${p.label}</span>
           </div>
         `;
       }).join('');
@@ -3924,9 +4563,9 @@ class CapaxeroDashboard {
         return null;
       };
       const payCats = [
-        { key: 'pix', label: 'Pix', color: '#00C566', fat: 0, count: 0 },
-        { key: 'credito', label: 'Crédito', color: '#FDCB24', fat: 0, count: 0 },
-        { key: 'debito', label: 'Débito', color: '#5587B3', fat: 0, count: 0 }
+        { key: 'pix', label: 'Pix', color: 'var(--green)', fat: 0, count: 0 },
+        { key: 'credito', label: 'Crédito', color: 'var(--accent)', fat: 0, count: 0 },
+        { key: 'debito', label: 'Débito', color: 'var(--blue)', fat: 0, count: 0 }
       ];
       txsPeriod.forEach(t => {
         const cat = payCats.find(c => c.key === classifyPayment(t.paymentMethod));
@@ -3942,12 +4581,12 @@ class CapaxeroDashboard {
 
       const cx = 100, cy = 100, r = 78, sw = 26;
       const center = `
-        <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#fff" style="font-family:var(--font-mono); font-size:22px; font-weight:700;">${payCount}</text>
-        <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="#8a97a7" style="font-size:10.5px;">${payCount === 1 ? 'pagamento' : 'pagamentos'}</text>`;
+        <text x="${cx}" y="${cy - 4}" text-anchor="middle" style="fill:var(--text); font-family:var(--font-num); font-size:22px; font-weight:700;">${payCount}</text>
+        <text x="${cx}" y="${cy + 16}" text-anchor="middle" style="fill:var(--text-muted); font-size:10.5px;">${payCount === 1 ? 'pagamento' : 'pagamentos'}</text>`;
 
       if (payTotal <= 0) {
-        elPayPie.innerHTML = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="${sw}"></circle>${center}`;
-        elPayLegend.innerHTML = `<div style="color:#8a97a7; font-size:12.5px;">Nenhum pagamento no período selecionado.</div>`;
+        elPayPie.innerHTML = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke-width="${sw}" style="stroke:rgba(var(--ink-rgb),.07)"></circle>${center}`;
+        elPayLegend.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px;">Nenhum pagamento no período selecionado.</div>`;
       } else {
         const pt = (a) => `${(cx + r * Math.cos(a)).toFixed(2)},${(cy + r * Math.sin(a)).toFixed(2)}`;
         let angle = -Math.PI / 2;
@@ -3955,12 +4594,12 @@ class CapaxeroDashboard {
           const frac = c.fat / payTotal;
           const tip = `<title>${c.label}: ${fmtBRL(c.fat)} (${Math.round(frac * 100)}%)</title>`;
           if (frac >= 0.9999) {
-            return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c.color}" stroke-width="${sw}">${tip}</circle>`;
+            return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke-width="${sw}" style="stroke:${c.color}">${tip}</circle>`;
           }
           const a0 = angle, a1 = angle + frac * Math.PI * 2;
           angle = a1;
           const large = a1 - a0 > Math.PI ? 1 : 0;
-          return `<path d="M${pt(a0)} A${r},${r} 0 ${large} 1 ${pt(a1)}" fill="none" stroke="${c.color}" stroke-width="${sw}">${tip}</path>`;
+          return `<path d="M${pt(a0)} A${r},${r} 0 ${large} 1 ${pt(a1)}" fill="none" stroke-width="${sw}" style="stroke:${c.color}">${tip}</path>`;
         });
         elPayPie.innerHTML = slices.join('') + center;
 
@@ -3969,10 +4608,10 @@ class CapaxeroDashboard {
           return `
             <div>
               <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px; margin-bottom:5px;">
-                <span style="display:flex; align-items:center; gap:8px; color:#c8d2de; font-weight:600;"><i style="width:10px; height:10px; border-radius:3px; background:${c.color}; display:block;"></i>${c.label}</span>
-                <span style="font-family:var(--font-mono); color:#fff; font-weight:700;">${fmtBRL(c.fat)} <span style="font-size:11px; color:#8a97a7;">(${pct}%)</span></span>
+                <span style="display:flex; align-items:center; gap:8px; color:var(--text-soft); font-weight:600;"><i style="width:10px; height:10px; border-radius:3px; background:${c.color}; display:block;"></i>${c.label}</span>
+                <span style="font-family:var(--font-num); color:var(--text); font-weight:700;">${fmtBRL(c.fat)} <span style="font-size:11px; color:var(--text-muted);">(${pct}%)</span></span>
               </div>
-              <div style="font-size:11px; color:#6d7a8a;">${c.count} ${c.count === 1 ? 'transação' : 'transações'}</div>
+              <div style="font-size:11px; color:var(--text-dim);">${c.count} ${c.count === 1 ? 'transação' : 'transações'}</div>
             </div>
           `;
         }).join('');
@@ -3985,7 +4624,7 @@ class CapaxeroDashboard {
     const elBrandRank = document.getElementById('dash-ranking-bandeiras');
     const elBrandTotal = document.getElementById('dash-brand-total');
     if (elBrandRank) {
-      const brandPalette = ['#00C566', '#FDCB24', '#5587B3', '#FF6B7F', '#9b7fdd', '#7fb2dd'];
+      const brandPalette = ['var(--green)', 'var(--accent)', 'var(--blue)', 'var(--red)', 'var(--purple)', 'var(--blue)'];
       const brandMap = {};
       txsPeriod.forEach(t => {
         const brand = String(t.cardBrand || '').trim();
@@ -4000,7 +4639,7 @@ class CapaxeroDashboard {
       if (elBrandTotal) elBrandTotal.textContent = `${totalBrandSales} ${totalBrandSales === 1 ? 'venda no cartão' : 'vendas no cartão'}`;
 
       if (brandArr.length === 0) {
-        elBrandRank.innerHTML = `<div style="color:#8a97a7; font-size:12.5px; padding:12px; text-align:center;">Nenhuma venda no cartão com bandeira identificada no período selecionado.</div>`;
+        elBrandRank.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px; padding:12px; text-align:center;">Nenhuma venda no cartão com bandeira identificada no período selecionado.</div>`;
       } else {
         const maxCount = brandArr[0].count || 1;
         elBrandRank.innerHTML = brandArr.map((b, idx) => {
@@ -4008,7 +4647,7 @@ class CapaxeroDashboard {
           return `
           <div class="rank-item">
             <div class="rank-row">
-              <span class="rank-idx" style="background:${color}22; color:${color};">${idx + 1}</span>
+              <span class="rank-idx" style="background:color-mix(in srgb, ${color} 14%, transparent); color:${color};">${idx + 1}</span>
               <span class="rank-name">${b.name}</span>
               <span class="rank-val">${b.count} ${b.count === 1 ? 'venda' : 'vendas'} · ${fmtBRL(b.fat)}</span>
             </div>
@@ -4025,13 +4664,13 @@ class CapaxeroDashboard {
     const elOMs = document.getElementById('dash-oms-tbody');
     if (elOMs) {
       if (openOmsList.length === 0) {
-        elOMs.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px; color:#8a97a7; font-size:12.5px;">Nenhuma ordem de manutenção aberta no momento.</td></tr>`;
+        elOMs.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px; color:var(--text-muted); font-size:12.5px;">Nenhuma ordem de manutenção aberta no momento.</td></tr>`;
       } else {
         elOMs.innerHTML = openOmsList.map(o => `
           <tr>
-            <td style="font-weight:600; color:#fff;">${o.totemName || o.devno}</td>
+            <td style="font-weight:600; color:var(--text);">${o.totemName || o.devno}</td>
             <td class="muted">${o.message || o.issueType || o.type}</td>
-            <td><span style="padding:4px 9px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(255,145,0,.16); color:#FFB454;">${o.priority || o.severity || 'MÉDIA'}</span></td>
+            <td><span style="padding:4px 9px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(var(--orange-rgb),.16); color:var(--orange);">${o.priority || o.severity || 'MÉDIA'}</span></td>
             <td class="mono muted">${o.timestamp ? new Date(o.timestamp).toLocaleDateString() : 'Hoje'}</td>
             <td class="muted">${o.assignee || 'Equipe Técnica'}</td>
             <td><span class="status-chip active">Aberta</span></td>
@@ -4084,10 +4723,10 @@ class CapaxeroDashboard {
       elWeekBars.innerHTML = orderedIdx.map(i => `
         <div style="flex:1; display:flex; flex-direction:column; align-items:center; gap:8px; height:100%; justify-content:flex-end;">
           <div style="display:flex; align-items:flex-end; gap:4px; height:100%;">
-            <div style="width:11px; border-radius:3px 3px 0 0; background:#5587B3; opacity:.55; height:${semAnteriorByDay[i] > 0 ? Math.max(4, Math.round(semAnteriorByDay[i] / semMax * 100)) : 0}%;" title="Semana anterior: ${semAnteriorByDay[i]}"></div>
-            <div style="width:11px; border-radius:3px 3px 0 0; background:#00C566; height:${semAtualByDay[i] > 0 ? Math.max(4, Math.round(semAtualByDay[i] / semMax * 100)) : 0}%;" title="Semana atual: ${semAtualByDay[i]}"></div>
+            <div style="width:11px; border-radius:3px 3px 0 0; background:var(--blue); opacity:.55; height:${semAnteriorByDay[i] > 0 ? Math.max(4, Math.round(semAnteriorByDay[i] / semMax * 100)) : 0}%;" title="Semana anterior: ${semAnteriorByDay[i]}"></div>
+            <div style="width:11px; border-radius:3px 3px 0 0; background:var(--green); height:${semAtualByDay[i] > 0 ? Math.max(4, Math.round(semAtualByDay[i] / semMax * 100)) : 0}%;" title="Semana atual: ${semAtualByDay[i]}"></div>
           </div>
-          <span style="font-size:9.5px; color:#6d7a8a; font-weight:600;">${wk[i]}</span>
+          <span style="font-size:9.5px; color:var(--text-dim); font-weight:600;">${wk[i]}</span>
         </div>
       `).join('');
     }
@@ -4096,8 +4735,8 @@ class CapaxeroDashboard {
     const semBadge = document.getElementById('dash-trend-week-badge');
     if (semBadge) {
       semBadge.textContent = `${semDelta >= 0 ? '+' : ''}${semDelta}% vs. semana anterior`;
-      semBadge.style.background = semDelta >= 0 ? 'rgba(0,197,102,.14)' : 'rgba(255,61,87,.14)';
-      semBadge.style.color = semDelta >= 0 ? '#00C566' : '#FF6B7F';
+      semBadge.style.background = semDelta >= 0 ? 'rgba(var(--green-rgb),.14)' : 'rgba(var(--red-rgb),.14)';
+      semBadge.style.color = semDelta >= 0 ? 'var(--green)' : 'var(--red)';
     }
     const semLegendAtual = document.getElementById('dash-trend-week-legend-atual');
     if (semLegendAtual) semLegendAtual.textContent = `Semana atual (${semAtualTotal})`;
@@ -4131,8 +4770,8 @@ class CapaxeroDashboard {
     const mesBadge = document.getElementById('dash-trend-month-badge');
     if (mesBadge) {
       mesBadge.textContent = `${mesDelta >= 0 ? '+' : ''}${mesDelta}% vs. mês anterior`;
-      mesBadge.style.background = mesDelta >= 0 ? 'rgba(0,197,102,.14)' : 'rgba(255,61,87,.14)';
-      mesBadge.style.color = mesDelta >= 0 ? '#00C566' : '#FF6B7F';
+      mesBadge.style.background = mesDelta >= 0 ? 'rgba(var(--green-rgb),.14)' : 'rgba(var(--red-rgb),.14)';
+      mesBadge.style.color = mesDelta >= 0 ? 'var(--green)' : 'var(--red)';
     }
 
     // Mapa de calor — dia da semana x faixa horária
@@ -4153,17 +4792,17 @@ class CapaxeroDashboard {
 
     const theadRow = document.getElementById('dash-heatmap-head');
     if (theadRow) {
-      theadRow.innerHTML = '<th></th>' + heatHoras.map(h => `<th style="font-weight:600; font-size:9.5px; color:#6d7a8a; font-family:var(--font-mono); padding-bottom:4px;">${h}</th>`).join('');
+      theadRow.innerHTML = '<th></th>' + heatHoras.map(h => `<th style="font-weight:600; font-size:9.5px; color:var(--text-dim); font-family:var(--font-num); padding-bottom:4px;">${h}</th>`).join('');
     }
     const tbody = document.getElementById('dash-heatmap-body');
     if (tbody) {
       tbody.innerHTML = heatOrder.map(dow => `
         <tr>
-          <td style="font-size:10.5px; color:#8a97a7; padding-right:8px; white-space:nowrap; font-weight:600;">${wk[dow]}</td>
+          <td style="font-size:10.5px; color:var(--text-muted); padding-right:8px; white-space:nowrap; font-weight:600;">${wk[dow]}</td>
           ${heatMatrix[dow].map((v, hi) => {
             const inten = v > 0 ? (v / heatMax) : 0;
-            const bg = v > 0 ? `rgba(0,197,102,${(0.12 + inten * 0.78).toFixed(2)})` : 'rgba(255,255,255,.03)';
-            return `<td title="${wk[dow]} ${heatHoras[hi]} — ${v} lavagem(ns)" style="width:26px; height:22px; border-radius:5px; background:${bg}; border:1px solid rgba(255,255,255,.04);"></td>`;
+            const bg = v > 0 ? `rgba(var(--green-rgb),${(0.12 + inten * 0.78).toFixed(2)})` : 'rgba(var(--ink-rgb),.03)';
+            return `<td title="${wk[dow]} ${heatHoras[hi]} — ${v} lavagem(ns)" style="width:26px; height:22px; border-radius:5px; background:${bg}; border:1px solid rgba(var(--ink-rgb),.04);"></td>`;
           }).join('')}
         </tr>
       `).join('');
@@ -4301,7 +4940,7 @@ class CapaxeroDashboard {
       return (u.franchiseType === 'PROPRIA' ? 'PROPRIA' : 'FRANQUEADO') === this.ownershipFilter;
     });
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:20px; color:#8a97a7;">Nenhum usuário cadastrado.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:20px; color:var(--text-muted);">Nenhum usuário cadastrado.</td></tr>`;
       return;
     }
 
@@ -4312,7 +4951,7 @@ class CapaxeroDashboard {
         : `<span class="user-badge-role ${isFranqueado ? 'owner' : 'crpadmin'}">${isFranqueado ? 'Franqueado' : 'Máquina Própria'}</span>`;
       return `
       <tr>
-        <td style="font-weight:700; color:#fff;">${u.responsible_name || u.username}</td>
+        <td style="font-weight:700; color:var(--text);">${u.responsible_name || u.username}</td>
         <td class="mono muted">${u.cnpj || '—'}</td>
         <td class="muted">${u.email || '—'}</td>
         <td class="muted">${u.phone || '—'}</td>
@@ -4322,7 +4961,7 @@ class CapaxeroDashboard {
         <td class="mono accent">${this.stations.filter(s => s.dono === (u.responsible_name || u.username)).length} máquina(s)</td>
         <td class="mono">${u.role === 'CRPADMIN' ? '<span class="muted">—</span>' : (u.employeesCount || 0)}</td>
         <td style="text-align:right; white-space:nowrap;">
-          <span style="color:#00C566; font-size:11px; font-weight:700; margin-right:10px;">● Ativo</span>
+          <span style="color:var(--green); font-size:11px; font-weight:700; margin-right:10px;">● Ativo</span>
           ${u.role === 'CRPADMIN' ? '' : `<button class="btn btn-blue" style="padding:6px 12px; font-size:11.5px;" onclick="window.app.openEditOwnerModal('${u.id}')">Editar</button>`}
         </td>
       </tr>
@@ -4380,7 +5019,7 @@ class CapaxeroDashboard {
     const cols = isAdmin ? 8 : 7;
 
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center; padding:24px; color:#8a97a7;">Nenhum funcionário cadastrado. Clique em "+ Cadastrar Funcionário" para dar acesso à sua equipe.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center; padding:24px; color:var(--text-muted);">Nenhum funcionário cadastrado. Clique em "+ Cadastrar Funcionário" para dar acesso à sua equipe.</td></tr>`;
       return;
     }
 
@@ -4394,12 +5033,12 @@ class CapaxeroDashboard {
         .map(p => `<span class="perm-badge">${EMPLOYEE_PERMISSION_LABELS[p]}</span>`).join('')
         || '<span class="perm-badge none">Só visualizar</span>';
       const status = e.active
-        ? '<span style="color:#00C566; font-size:11px; font-weight:700;">● Ativo</span>'
-        : '<span style="color:#FF6B7F; font-size:11px; font-weight:700;">● Bloqueado</span>';
+        ? '<span style="color:var(--green); font-size:11px; font-weight:700;">● Ativo</span>'
+        : '<span style="color:var(--red); font-size:11px; font-weight:700;">● Bloqueado</span>';
       const nameArg = escHtml(e.responsible_name).replace(/\\/g, '\\\\').replace(/&#39;/g, "\\'");
       return `
       <tr>
-        <td style="font-weight:700; color:#fff;">${escHtml(e.responsible_name)}</td>
+        <td style="font-weight:700; color:var(--text);">${escHtml(e.responsible_name)}</td>
         ${isAdmin ? `<td class="muted">${escHtml(e.employerName)}</td>` : ''}
         <td class="muted">${escHtml(e.email)}</td>
         <td class="muted">${escHtml(e.phone) || '—'}</td>
@@ -4419,7 +5058,7 @@ class CapaxeroDashboard {
     if (!box) return;
     const stations = ownerId ? this.getOwnerStations(ownerId) : [];
     if (stations.length === 0) {
-      box.innerHTML = '<div style="font-size:12px; color:#8a97a7;">Este dono ainda não tem máquinas.</div>';
+      box.innerHTML = '<div style="font-size:12px; color:var(--text-muted);">Este dono ainda não tem máquinas.</div>';
       return;
     }
     const checked = new Set(checkedDevnos);
@@ -4439,7 +5078,7 @@ class CapaxeroDashboard {
     }
 
     document.getElementById('form-employee').reset();
-    document.getElementById('employee-modal-title').textContent = emp ? 'EDITAR FUNCIONÁRIO' : 'CADASTRAR FUNCIONÁRIO';
+    document.getElementById('employee-modal-title').textContent = emp ? 'Editar funcionário' : 'Cadastrar funcionário';
     document.getElementById('emp-id').value = emp ? emp.id : '';
     document.getElementById('emp-name').value = emp ? emp.responsible_name || '' : '';
     document.getElementById('emp-email').value = emp ? emp.email || '' : '';
@@ -4527,7 +5166,7 @@ class CapaxeroDashboard {
     if (checkboxesDiv) {
       checkboxesDiv.style.display = 'none';
       checkboxesDiv.innerHTML = this.stations.map(t => `
-        <label class="checkbox-row" style="margin-bottom:6px; font-size:12.5px; color:#fff; display:flex; align-items:center; gap:8px;">
+        <label class="checkbox-row" style="margin-bottom:6px; font-size:12.5px; color:var(--text); display:flex; align-items:center; gap:8px;">
           <input type="checkbox" class="nc-totem-chk" value="${t.code}">
           <span><strong>${t.code}</strong> (${t.nome} — ${t.local})</span>
         </label>
@@ -4691,7 +5330,7 @@ class CapaxeroDashboard {
       checkboxesDiv.innerHTML = this.stations.map(t => {
         const checked = allowed.some(a => String(a).toUpperCase() === String(t.code).toUpperCase()) ? 'checked' : '';
         return `
-          <label class="checkbox-row" style="margin-bottom:6px; font-size:12.5px; color:#fff; display:flex; align-items:center; gap:8px;">
+          <label class="checkbox-row" style="margin-bottom:6px; font-size:12.5px; color:var(--text); display:flex; align-items:center; gap:8px;">
             <input type="checkbox" class="ec-totem-chk" value="${t.code}" ${checked}>
             <span><strong>${t.code}</strong> (${t.nome} — ${t.local})</span>
           </label>
@@ -4699,7 +5338,7 @@ class CapaxeroDashboard {
       }).join('');
 
       if (this.stations.length === 0) {
-        checkboxesDiv.innerHTML = `<div style="color:#8a97a7; font-size:12.5px;">Nenhuma estação cadastrada na rede.</div>`;
+        checkboxesDiv.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px;">Nenhuma estação cadastrada na rede.</div>`;
       }
     }
 
