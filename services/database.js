@@ -99,6 +99,8 @@ class RelationalDatabase {
     this.ensureTables();
     this.seedDefaultUsers();
     this.seedDefaultCoupons();
+    this.seedDefaultSupplies();
+    this.seedDefaultCosts();
     this.save();
   }
 
@@ -111,6 +113,10 @@ class RelationalDatabase {
     if (!Array.isArray(this.tables.alerts)) this.tables.alerts = [];
     if (!Array.isArray(this.tables.coupons)) this.tables.coupons = [];
     if (!Array.isArray(this.tables.weeklyRoute)) this.tables.weeklyRoute = [];
+    if (!Array.isArray(this.tables.supplies)) this.tables.supplies = [];
+    if (!Array.isArray(this.tables.supplyInstalls)) this.tables.supplyInstalls = [];
+    if (!Array.isArray(this.tables.costItems)) this.tables.costItems = [];
+    if (!this.tables.costSettings || typeof this.tables.costSettings !== 'object') this.tables.costSettings = { annualAdjustmentPct: 0 };
 
     // Migração: cupons criados antes do controle por CPF
     for (const cp of this.tables.coupons) {
@@ -183,6 +189,40 @@ class RelationalDatabase {
     for (const cp of defaultCoupons) {
       if (!this.tables.coupons.find(c => c.code === cp.code)) {
         this.tables.coupons.push({ ...cp, createdAt: new Date().toISOString() });
+      }
+    }
+  }
+
+  // Insumos usados pelas máquinas Capaxero. Criados uma única vez (ids fixos): se o admin
+  // editar o preço ou remover um deles do catálogo, a escolha dele é respeitada.
+  seedDefaultSupplies() {
+    const defaults = [
+      { id: 'SUP-SANITIZANTE', name: 'Sanitizante', unit: 'L', packageSize: 5 },
+      { id: 'SUP-FINALIZADOR', name: 'Finalizador', unit: 'L', packageSize: 1 }
+    ];
+    const now = new Date().toISOString();
+    for (const sup of defaults) {
+      if (!this.tables.supplies.find(s => s.id === sup.id)) {
+        this.tables.supplies.push({ ...sup, price: null, ownerId: null, active: true, createdAt: now, updatedAt: now });
+      }
+    }
+  }
+
+  // Custos operacionais usados nos relatórios mensais (valores do método atual da rede).
+  // Criados uma única vez com ids fixos; depois disso o admin manda no cadastro.
+  seedDefaultCosts() {
+    const defaults = [
+      { id: 'CST-ENERGIA', name: 'Energia', kind: 'FIXED', value: 200, exempt: true },
+      { id: 'CST-INTERNET', name: 'Internet', kind: 'FIXED', value: 100, exempt: true },
+      { id: 'CST-SOFTWARE', name: 'Gestão de software', kind: 'FIXED', value: 120, exempt: false },
+      { id: 'CST-ALUGUEL', name: 'Aluguel', kind: 'FIXED', value: 400, exempt: false },
+      { id: 'CST-MARKETING', name: 'Marketing', kind: 'PERCENT', value: 5.5, exempt: true },
+      { id: 'CST-MANUTENCAO', name: 'Manutenção preventiva', kind: 'PERCENT', value: 10, exempt: true }
+    ];
+    const now = new Date().toISOString();
+    for (const item of defaults) {
+      if (!this.tables.costItems.find(c => c.id === item.id)) {
+        this.tables.costItems.push({ ...item, scope: 'ALL', replaces: null, createdAt: now, updatedAt: now });
       }
     }
   }
@@ -1023,6 +1063,7 @@ class RelationalDatabase {
       // preventiva a cada 100 ciclos completados (100, 200, 300...), mesmo que o
       // alerta do marco anterior ainda não tenha sido resolvido.
       totem.lifetimeCycles = (totem.lifetimeCycles || 0) + 1;
+      this._countSupplyWash(totem.devno, newTx.mode);
       const lastAlertedThreshold = totem.lastCycleMaintenanceThreshold || 0;
       const currentThreshold = Math.floor(totem.lifetimeCycles / 100) * 100;
       if (currentThreshold > lastAlertedThreshold) {
@@ -1183,6 +1224,27 @@ class RelationalDatabase {
       author: data.author || 'Admin',
       timestamp: new Date().toISOString()
     });
+
+    this.save();
+    return alert;
+  }
+
+  // Relatório de atendimento preenchido pelo técnico. Fica dentro da própria OM (mesmo save()),
+  // e cada nova versão substitui a anterior mantendo quem e quando preencheu pela primeira vez.
+  saveMaintenanceReport(alertId, report, author) {
+    const alert = this.tables.alerts.find(a => a.id === alertId);
+    if (!alert) return null;
+
+    const now = new Date().toISOString();
+    const previous = alert.report || null;
+    alert.report = {
+      ...report,
+      createdAt: previous?.createdAt || now,
+      createdBy: previous?.createdBy || author,
+      updatedAt: now,
+      updatedBy: author
+    };
+    if (report.technician) alert.assignee = report.technician;
 
     this.save();
     return alert;
@@ -1454,6 +1516,226 @@ class RelationalDatabase {
     const updated = { ...order, ...updates, updatedAt: new Date().toISOString() };
     this.pendingOrders.set(orderId, updated);
     return updated;
+  }
+
+  // ==========================================
+  // CONTROLE DE INSUMOS POR MÁQUINA
+  // ==========================================
+  // Catálogo (supplies): o que é usado e quanto custa cada embalagem. Do admin vale para a
+  // rede toda (ownerId null); do dono, só para ele e seus funcionários.
+  // Instalações (supplyInstalls): uma por insumo em uso em cada máquina. Cada lavagem
+  // aprovada soma no contador da instalação ativa; "trocar" fecha a atual (vira histórico)
+  // e abre outra zerada, guardando o preço pago naquela embalagem.
+
+  _supplyOwnerId(user) {
+    if (!user || user.role === 'CRPADMIN') return null;
+    return user.role === 'EMPLOYEE' ? user.employerId : user.id;
+  }
+
+  _canSeeSupply(user, supply) {
+    if (!user || user.role === 'CRPADMIN') return true;
+    return !supply.ownerId || supply.ownerId === this._supplyOwnerId(user);
+  }
+
+  canEditSupply(user, supply) {
+    if (!user || !supply) return false;
+    if (user.role === 'CRPADMIN') return true;
+    return user.role === 'OWNER' && supply.ownerId === user.id;
+  }
+
+  _countSupplyWash(devno, mode) {
+    for (const inst of this.tables.supplyInstalls) {
+      if (inst.devno !== devno || inst.replacedAt) continue;
+      inst.washes = (inst.washes || 0) + 1;
+      if (!inst.byMode) inst.byMode = {};
+      inst.byMode[mode] = (inst.byMode[mode] || 0) + 1;
+    }
+  }
+
+  getSupply(id) {
+    return this.tables.supplies.find(s => s.id === id) || null;
+  }
+
+  createSupply(data, user) {
+    const now = new Date().toISOString();
+    const supply = {
+      id: ids.prefixedId('SUP'),
+      name: data.name,
+      unit: data.unit,
+      packageSize: data.packageSize,
+      price: data.price,
+      ownerId: this._supplyOwnerId(user),
+      active: true,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.tables.supplies.push(supply);
+    this.save();
+    return supply;
+  }
+
+  updateSupply(id, data) {
+    const supply = this.getSupply(id);
+    if (!supply) return null;
+    Object.assign(supply, data, { updatedAt: new Date().toISOString() });
+    this.save();
+    return supply;
+  }
+
+  // Exclusão lógica: o histórico de trocas continua apontando para o insumo
+  archiveSupply(id) {
+    const supply = this.getSupply(id);
+    if (!supply) return null;
+    supply.active = false;
+    supply.updatedAt = new Date().toISOString();
+    this.tables.supplyInstalls.forEach(inst => {
+      if (inst.supplyId === id && !inst.replacedAt) inst.replacedAt = supply.updatedAt;
+    });
+    this.save();
+    return supply;
+  }
+
+  getSupplyInstall(id) {
+    return this.tables.supplyInstalls.find(i => i.id === id) || null;
+  }
+
+  // Instala um insumo na máquina. Se já houver um ativo do mesmo tipo, ele é encerrado
+  // (é a "troca"): o contador dele vira histórico e o novo começa do zero.
+  installSupply(devno, supply, data, user) {
+    const now = new Date().toISOString();
+    const author = user?.responsible_name || user?.username || 'Admin';
+    const current = this.tables.supplyInstalls.find(i => i.devno === devno && i.supplyId === supply.id && !i.replacedAt);
+    if (current) {
+      current.replacedAt = now;
+      current.replacedBy = author;
+    }
+
+    const install = {
+      id: ids.prefixedId('INS'),
+      devno,
+      supplyId: supply.id,
+      supplyName: supply.name,
+      unit: supply.unit,
+      quantity: data.quantity,
+      price: data.price,
+      notes: data.notes || '',
+      washes: 0,
+      byMode: {},
+      installedAt: now,
+      installedBy: author,
+      replacedAt: null,
+      replacedBy: null
+    };
+    this.tables.supplyInstalls.push(install);
+    this.save();
+    return { install, previous: current || null };
+  }
+
+  // Para de acompanhar o insumo na máquina sem abrir um novo
+  removeSupplyInstall(id, user) {
+    const inst = this.getSupplyInstall(id);
+    if (!inst || inst.replacedAt) return null;
+    inst.replacedAt = new Date().toISOString();
+    inst.replacedBy = user?.responsible_name || user?.username || 'Admin';
+    this.save();
+    return inst;
+  }
+
+  // Visão consolidada para a aba de insumos, já filtrada pelas máquinas do usuário
+  getSuppliesOverview(user) {
+    const totems = this.tables.totems.filter(t => this.userOwnsTotem(user, t));
+    const devnos = new Set(totems.map(t => t.devno));
+    const catalog = this.tables.supplies.filter(s => this._canSeeSupply(user, s));
+    const installs = this.tables.supplyInstalls.filter(i => devnos.has(i.devno));
+    const closed = installs.filter(i => i.replacedAt && i.washes > 0);
+
+    // Rendimento médio de uma embalagem: primeiro na própria máquina, depois na rede visível
+    const avgWashes = (devno, supplyId) => {
+      const own = closed.filter(i => i.devno === devno && i.supplyId === supplyId);
+      const pool = own.length ? own : closed.filter(i => i.supplyId === supplyId);
+      if (!pool.length) return null;
+      return pool.reduce((sum, i) => sum + i.washes, 0) / pool.length;
+    };
+
+    const withMetrics = (inst) => {
+      const avg = avgWashes(inst.devno, inst.supplyId);
+      const washes = inst.washes || 0;
+      return {
+        ...inst,
+        costPerWash: inst.replacedAt
+          ? (washes > 0 && inst.price != null ? inst.price / washes : null)
+          : (avg && inst.price != null ? inst.price / avg : null),
+        consumptionPerWash: inst.replacedAt && washes > 0 && inst.quantity ? inst.quantity / washes : null,
+        expectedWashes: inst.replacedAt ? null : (avg ? Math.round(avg) : null),
+        remainingPct: inst.replacedAt || !avg ? null : Math.max(0, Math.round((1 - washes / avg) * 100))
+      };
+    };
+
+    const machines = totems.map(t => ({
+      devno: t.devno,
+      name: t.name || t.devno,
+      depotno: t.depotno || null,
+      status: t.status || 'OFFLINE',
+      installs: installs.filter(i => i.devno === t.devno && !i.replacedAt).map(withMetrics)
+    }));
+
+    const history = installs
+      .filter(i => i.replacedAt)
+      .sort((a, b) => new Date(b.replacedAt) - new Date(a.replacedAt))
+      .slice(0, 200)
+      .map(withMetrics);
+
+    return {
+      catalog: catalog.map(s => ({ ...s, editable: this.canEditSupply(user, s) })),
+      machines,
+      history
+    };
+  }
+
+  // ==========================================
+  // CUSTOS OPERACIONAIS (RELATÓRIOS)
+  // ==========================================
+  // Item com scope 'ALL' vale para todas as máquinas. Item com scope = devno vale só para
+  // aquela máquina: com `replaces` ele substitui um item geral (ex.: aluguel diferente ou
+  // isento ali); sem `replaces` é um custo a mais só dela.
+
+  getCostConfig() {
+    return { items: this.tables.costItems, settings: this.tables.costSettings };
+  }
+
+  getCostItem(id) {
+    return this.tables.costItems.find(c => c.id === id) || null;
+  }
+
+  createCostItem(data) {
+    const now = new Date().toISOString();
+    const item = { id: ids.prefixedId('CST'), ...data, createdAt: now, updatedAt: now };
+    this.tables.costItems.push(item);
+    this.save();
+    return item;
+  }
+
+  updateCostItem(id, data) {
+    const item = this.getCostItem(id);
+    if (!item) return null;
+    Object.assign(item, data, { updatedAt: new Date().toISOString() });
+    this.save();
+    return item;
+  }
+
+  // Apagar um item geral também apaga os ajustes que as máquinas tinham sobre ele
+  deleteCostItem(id) {
+    const before = this.tables.costItems.length;
+    this.tables.costItems = this.tables.costItems.filter(c => c.id !== id && c.replaces !== id);
+    if (this.tables.costItems.length === before) return false;
+    this.save();
+    return true;
+  }
+
+  updateCostSettings(data) {
+    this.tables.costSettings = { ...this.tables.costSettings, ...data, updatedAt: new Date().toISOString() };
+    this.save();
+    return this.tables.costSettings;
   }
 
   // ==========================================

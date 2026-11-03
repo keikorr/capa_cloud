@@ -1397,6 +1397,330 @@ router.post('/admin/maintenance/:id/comment', (req, res) => {
   });
 });
 
+// Campos aceitos no relatório de atendimento do técnico
+const OM_REPORT_OUTCOMES = ['RESOLVIDO', 'RETORNO', 'AGUARDANDO_PECA'];
+const OM_REPORT_CHECKLIST = ['camara', 'sanitizante', 'uv', 'porta', 'ventilacao', 'pagamento', 'conexao', 'ciclo_teste'];
+const OM_REPORT_CAUSES = ['Elétrica', 'Mecânica', 'Sensor', 'Conectividade', 'Pagamento / Cielo', 'Reservatório / sanitizante', 'Vandalismo', 'Desgaste natural', 'Sem defeito encontrado', 'Outro'];
+
+function cleanText(value, max) {
+  return String(value ?? '').trim().slice(0, max);
+}
+
+function parseOMReport(body = {}) {
+  const errors = [];
+  const visitDate = cleanText(body.visitDate, 10);
+  const arrivalTime = cleanText(body.arrivalTime, 5);
+  const departureTime = cleanText(body.departureTime, 5);
+  const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const isTime = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+
+  const report = {
+    technician: cleanText(body.technician, 80),
+    visitDate,
+    arrivalTime,
+    departureTime,
+    cause: OM_REPORT_CAUSES.includes(body.cause) ? body.cause : '',
+    diagnosis: cleanText(body.diagnosis, 2000),
+    serviceDone: cleanText(body.serviceDone, 2000),
+    checklist: {},
+    parts: [],
+    sanitizerLiters: null,
+    outcome: OM_REPORT_OUTCOMES.includes(body.outcome) ? body.outcome : '',
+    nextSteps: cleanText(body.nextSteps, 1000)
+  };
+
+  OM_REPORT_CHECKLIST.forEach(key => { report.checklist[key] = body.checklist?.[key] === true; });
+
+  if (Array.isArray(body.parts)) {
+    report.parts = body.parts.slice(0, 30)
+      .map(p => ({ name: cleanText(p?.name, 120), qty: Math.max(1, Math.min(999, parseInt(p?.qty, 10) || 1)) }))
+      .filter(p => p.name);
+  }
+
+  if (body.sanitizerLiters !== '' && body.sanitizerLiters != null) {
+    const liters = Number(String(body.sanitizerLiters).replace(',', '.'));
+    if (!Number.isFinite(liters) || liters < 0 || liters > 500) errors.push('Quantidade de sanitizante inválida.');
+    else report.sanitizerLiters = Math.round(liters * 100) / 100;
+  }
+
+  if (!report.technician) errors.push('Informe o técnico responsável.');
+  if (!isDate(visitDate)) errors.push('Informe a data da visita.');
+  if (arrivalTime && !isTime(arrivalTime)) errors.push('Horário de chegada inválido.');
+  if (departureTime && !isTime(departureTime)) errors.push('Horário de saída inválido.');
+  if (arrivalTime && departureTime && departureTime < arrivalTime) errors.push('A saída não pode ser antes da chegada.');
+  if (!report.cause) errors.push('Selecione a causa encontrada.');
+  if (!report.serviceDone) errors.push('Descreva o serviço executado.');
+  if (!report.outcome) errors.push('Selecione o resultado do atendimento.');
+
+  return { report, errors };
+}
+
+/**
+ * PUT /api/v1/admin/maintenance/:id/report
+ * Salva o relatório de atendimento do técnico. Com closeOrder=true e resultado RESOLVIDO,
+ * também encerra a OM e devolve a máquina para operação.
+ */
+router.put('/admin/maintenance/:id/report', (req, res) => {
+  const { id } = req.params;
+  const user = requirePermission(req, res, 'couponsMaintenance');
+  if (!user) return;
+  const om = store.getAlerts(false, user).find(a => a.id === id);
+  if (!om || om.type !== 'MAINTENANCE') {
+    return res.status(404).json({ success: false, message: 'Ordem de manutenção não encontrada.' });
+  }
+
+  const { report, errors } = parseOMReport(req.body);
+  if (errors.length) {
+    return res.status(400).json({ success: false, message: errors[0], errors });
+  }
+
+  const author = user.responsible_name || user.username || 'Admin';
+  let saved = store.saveMaintenanceReport(id, report, author);
+  const closeOrder = req.body.closeOrder === true && report.outcome === 'RESOLVIDO' && !om.resolved;
+  if (closeOrder) saved = store.resolveAlert(id);
+
+  wsManager.broadcastDashboardUpdate();
+
+  return res.json({
+    success: true,
+    message: closeOrder ? 'Relatório salvo e OM encerrada.' : 'Relatório de atendimento salvo.',
+    data: saved
+  });
+});
+
+// ------------------------------------------------------------
+// Controle de insumos por máquina
+// ------------------------------------------------------------
+const SUPPLY_UNITS = ['L', 'mL', 'kg', 'g', 'un'];
+
+function parseMoney(value) {
+  if (value === '' || value == null) return null;
+  // Aceita "89,90", "1.250,00" (formato brasileiro) e "89.90"
+  const raw = String(value).trim();
+  const n = Number(raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw);
+  return Number.isFinite(n) && n >= 0 && n <= 1000000 ? Math.round(n * 100) / 100 : NaN;
+}
+
+function parseAmount(value) {
+  if (value === '' || value == null) return null;
+  const n = Number(String(value).replace(',', '.'));
+  return Number.isFinite(n) && n > 0 && n <= 100000 ? Math.round(n * 1000) / 1000 : NaN;
+}
+
+function parseSupply(body = {}) {
+  const name = cleanText(body.name, 60);
+  const unit = SUPPLY_UNITS.includes(body.unit) ? body.unit : '';
+  const packageSize = parseAmount(body.packageSize);
+  const price = parseMoney(body.price);
+  if (!name) return { error: 'Informe o nome do insumo.' };
+  if (!unit) return { error: 'Selecione a unidade de medida.' };
+  if (Number.isNaN(packageSize)) return { error: 'Quantidade por embalagem inválida.' };
+  if (Number.isNaN(price)) return { error: 'Preço inválido.' };
+  return { data: { name, unit, packageSize, price } };
+}
+
+/**
+ * GET /api/v1/admin/supplies
+ * Catálogo, insumos em uso por máquina (com lavagens desde a última troca) e histórico
+ */
+router.get('/admin/supplies', (req, res) => {
+  const user = requirePermission(req, res, 'couponsMaintenance');
+  if (!user) return;
+  return res.json({ success: true, data: store.getSuppliesOverview(user) });
+});
+
+/**
+ * POST /api/v1/admin/supplies
+ * Cadastra um insumo no catálogo (admin: rede toda; dono: só dele)
+ */
+router.post('/admin/supplies', (req, res) => {
+  const user = requirePermission(req, res, 'couponsMaintenance');
+  if (!user) return;
+  if (user.role === 'EMPLOYEE') {
+    return res.status(403).json({ success: false, message: 'Somente o dono ou o admin cadastram insumos e preços.' });
+  }
+  const { data, error } = parseSupply(req.body);
+  if (error) return res.status(400).json({ success: false, message: error });
+  const supply = store.createSupply(data, user);
+  return res.json({ success: true, message: 'Insumo cadastrado.', data: supply });
+});
+
+/**
+ * PUT /api/v1/admin/supplies/:id
+ * Atualiza nome, unidade, embalagem e preço de referência
+ */
+router.put('/admin/supplies/:id', (req, res) => {
+  const user = requirePermission(req, res, 'couponsMaintenance');
+  if (!user) return;
+  const supply = store.getSupply(req.params.id);
+  if (!supply || !supply.active) return res.status(404).json({ success: false, message: 'Insumo não encontrado.' });
+  if (!store.canEditSupply(user, supply)) {
+    return res.status(403).json({ success: false, message: 'Você não pode alterar este insumo.' });
+  }
+  const { data, error } = parseSupply(req.body);
+  if (error) return res.status(400).json({ success: false, message: error });
+  return res.json({ success: true, message: 'Insumo atualizado.', data: store.updateSupply(supply.id, data) });
+});
+
+/**
+ * DELETE /api/v1/admin/supplies/:id
+ * Arquiva o insumo (o histórico de trocas é mantido)
+ */
+router.delete('/admin/supplies/:id', (req, res) => {
+  const user = requirePermission(req, res, 'couponsMaintenance');
+  if (!user) return;
+  const supply = store.getSupply(req.params.id);
+  if (!supply || !supply.active) return res.status(404).json({ success: false, message: 'Insumo não encontrado.' });
+  if (!store.canEditSupply(user, supply)) {
+    return res.status(403).json({ success: false, message: 'Você não pode remover este insumo.' });
+  }
+  store.archiveSupply(supply.id);
+  return res.json({ success: true, message: 'Insumo removido do catálogo. O histórico foi mantido.' });
+});
+
+/**
+ * POST /api/v1/admin/supplies/install
+ * Coloca um insumo na máquina ou registra a troca (zera o contador e guarda o anterior)
+ */
+router.post('/admin/supplies/install', (req, res) => {
+  const { devno, supplyId, notes } = req.body || {};
+  const user = requirePermission(req, res, 'couponsMaintenance', devno);
+  if (!user) return;
+  if (!devno || !store.canUserSeeTotem(user, devno)) {
+    return res.status(404).json({ success: false, message: 'Máquina não encontrada.' });
+  }
+  const supply = store.getSupply(supplyId);
+  const visible = store.getSuppliesOverview(user).catalog.some(s => s.id === supplyId);
+  if (!supply || !supply.active || !visible) {
+    return res.status(404).json({ success: false, message: 'Insumo não encontrado.' });
+  }
+
+  const quantity = req.body.quantity === '' || req.body.quantity == null ? supply.packageSize : parseAmount(req.body.quantity);
+  const price = req.body.price === '' || req.body.price == null ? supply.price : parseMoney(req.body.price);
+  if (Number.isNaN(quantity)) return res.status(400).json({ success: false, message: 'Quantidade inválida.' });
+  if (Number.isNaN(price)) return res.status(400).json({ success: false, message: 'Preço inválido.' });
+
+  const { install, previous } = store.installSupply(devno, supply, { quantity, price, notes: cleanText(notes, 300) }, user);
+  return res.json({
+    success: true,
+    message: previous
+      ? `Troca registrada. O insumo anterior fez ${previous.washes} lavage${previous.washes === 1 ? 'm' : 'ns'}.`
+      : 'Insumo colocado na máquina. O contador começa agora.',
+    data: { install, previous }
+  });
+});
+
+/**
+ * POST /api/v1/admin/supplies/installs/:id/remove
+ * Para de acompanhar o insumo na máquina
+ */
+router.post('/admin/supplies/installs/:id/remove', (req, res) => {
+  const inst = store.getSupplyInstall(req.params.id);
+  const user = requirePermission(req, res, 'couponsMaintenance', inst?.devno);
+  if (!user) return;
+  if (!inst || inst.replacedAt) return res.status(404).json({ success: false, message: 'Insumo em uso não encontrado.' });
+  return res.json({ success: true, message: 'Insumo retirado da máquina.', data: store.removeSupplyInstall(inst.id, user) });
+});
+
+// ------------------------------------------------------------
+// Custos operacionais (base dos relatórios) — exclusivo do admin
+// ------------------------------------------------------------
+function requireAdmin(req, res) {
+  const user = extractUser(req);
+  if (!user) {
+    res.status(401).json({ success: false, message: 'Autenticação necessária.' });
+    return null;
+  }
+  if (user.role !== 'CRPADMIN') {
+    res.status(403).json({ success: false, message: 'Somente o admin gerencia custos e relatórios.' });
+    return null;
+  }
+  return user;
+}
+
+function parseCostItem(body = {}, existing = null) {
+  const name = cleanText(body.name, 60);
+  const kind = body.kind === 'PERCENT' ? 'PERCENT' : (body.kind === 'FIXED' ? 'FIXED' : '');
+  const value = parseMoney(body.value);
+  if (!name) return { error: 'Informe o nome do custo.' };
+  if (!kind) return { error: 'Escolha se o custo é um valor mensal ou um percentual.' };
+  if (value == null || Number.isNaN(value)) return { error: 'Informe um valor válido.' };
+  if (kind === 'PERCENT' && value > 100) return { error: 'O percentual não pode passar de 100%.' };
+
+  const data = { name, kind, value, exempt: body.exempt === true };
+  if (!existing) {
+    const scope = body.scope === 'ALL' || !body.scope ? 'ALL' : String(body.scope);
+    if (scope !== 'ALL' && !store.getTotem(scope)) return { error: 'Máquina não encontrada.' };
+    let replaces = null;
+    if (scope !== 'ALL' && body.replaces) {
+      const base = store.getCostItem(body.replaces);
+      if (!base || base.scope !== 'ALL') return { error: 'Custo geral a ajustar não encontrado.' };
+      const already = store.getCostConfig().items.some(c => c.scope === scope && c.replaces === base.id);
+      if (already) return { error: 'Esta máquina já tem um ajuste para esse custo.' };
+      replaces = base.id;
+    }
+    Object.assign(data, { scope, replaces });
+  }
+  return { data };
+}
+
+/**
+ * GET /api/v1/admin/costs
+ * Itens de custo (gerais e por máquina) e configurações (reajuste anual)
+ */
+router.get('/admin/costs', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  return res.json({ success: true, data: store.getCostConfig() });
+});
+
+/**
+ * POST /api/v1/admin/costs
+ * Cria custo geral (scope ALL), ajuste de um custo geral numa máquina (replaces) ou custo só da máquina
+ */
+router.post('/admin/costs', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const { data, error } = parseCostItem(req.body);
+  if (error) return res.status(400).json({ success: false, message: error });
+  return res.json({ success: true, message: 'Custo cadastrado.', data: store.createCostItem(data) });
+});
+
+/**
+ * PUT /api/v1/admin/costs/settings
+ * Reajuste anual aplicado aos custos fixos
+ */
+router.put('/admin/costs/settings', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const pct = Number(String(req.body?.annualAdjustmentPct ?? '').replace(',', '.'));
+  if (!Number.isFinite(pct) || pct < -100 || pct > 100) {
+    return res.status(400).json({ success: false, message: 'Reajuste inválido.' });
+  }
+  return res.json({ success: true, message: 'Reajuste salvo.', data: store.updateCostSettings({ annualAdjustmentPct: Math.round(pct * 100) / 100 }) });
+});
+
+/**
+ * PUT /api/v1/admin/costs/:id
+ */
+router.put('/admin/costs/:id', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const item = store.getCostItem(req.params.id);
+  if (!item) return res.status(404).json({ success: false, message: 'Custo não encontrado.' });
+  const { data, error } = parseCostItem(req.body, item);
+  if (error) return res.status(400).json({ success: false, message: error });
+  return res.json({ success: true, message: 'Custo atualizado.', data: store.updateCostItem(item.id, data) });
+});
+
+/**
+ * DELETE /api/v1/admin/costs/:id
+ * Remove o custo; num item geral, remove também os ajustes das máquinas sobre ele
+ */
+router.delete('/admin/costs/:id', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  if (!store.deleteCostItem(req.params.id)) {
+    return res.status(404).json({ success: false, message: 'Custo não encontrado.' });
+  }
+  return res.json({ success: true, message: 'Custo removido.' });
+});
+
 /**
  * GET /api/v1/admin/alerts
  * Lista de alertas técnicos

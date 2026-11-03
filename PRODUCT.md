@@ -37,8 +37,9 @@ O produto reúne no mesmo painel os dados comerciais e a telemetria física de m
 ## Brand Commitments
 
 - **Confirmado pelo produto:** nome Capaxero Cloud e logotipo existente.
-- **Inferido do pedido e da referência:** manter reconhecimento da paleta preta, amarela e verde, elevada para uma apresentação mais premium, futurista e chamativa.
-- **Confirmado pelo pedido:** a referência visual do Pinterest orienta profundidade, composição escura, hierarquia editorial e detalhes dourados, sem copiar o tema de xadrez.
+- **Confirmado pelo pedido (nov/2026):** linguagem visual no padrão Apple (HIG): tipografia do sistema, superfícies limpas, materiais translúcidos, controles segmentados e cores semânticas do sistema.
+- **Confirmado pelo pedido (nov/2026):** tema claro e escuro, com modo automático seguindo o sistema; tokens em `public/css/apple.css` e controle em `public/js/theme.js`.
+- **Mantido:** amarelo da marca como cor de destaque (botões principais e item ativo), com variante de texto escurecida no tema claro para contraste.
 
 ## Evidence on Hand
 
