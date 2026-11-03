@@ -1083,6 +1083,12 @@ class RelationalDatabase {
     }
 
     this.save();
+
+    // O JSON guarda só as últimas 1.000 vendas; com Postgres, cada venda também vai para o
+    // banco (services/liveSalesSync.js). Falha aqui nunca impede o registro da venda.
+    if (typeof this.onTransactionAdded === 'function') {
+      try { this.onTransactionAdded(newTx); } catch (err) { console.error('[VENDAS] Erro ao enfileirar venda:', err.message); }
+    }
     return newTx;
   }
 

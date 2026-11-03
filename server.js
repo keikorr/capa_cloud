@@ -14,6 +14,7 @@ const cors = require('cors');
 
 const store = require('./services/store');
 const wsManager = require('./services/websocket');
+const liveSalesSync = require('./services/liveSalesSync');
 const { requireAdminToken } = require('./middleware/auth');
 
 const authRoutes = require('./routes/auth').router;
@@ -154,6 +155,13 @@ async function shutdown(signal) {
 
   clearInterval(offlineSweepTimer);
 
+  // Grava no Postgres as vendas que ainda estavam na fila
+  try {
+    await Promise.race([liveSalesSync.stop(), new Promise(resolve => setTimeout(resolve, 5000))]);
+  } catch (err) {
+    console.error('[SHUTDOWN] Erro ao gravar vendas pendentes:', err);
+  }
+
   // Para de aceitar novas conexões e espera as em andamento terminarem
   const closeHttp = new Promise(resolve => server.close(() => resolve()));
 
@@ -175,6 +183,8 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 
 // Inicializa o servidor HTTP
 server.listen(PORT, '0.0.0.0', () => {
+  // Com DATABASE_URL: grava as vendas novas no Postgres e resgata as que ainda estão no JSON
+  liveSalesSync.start(store).catch(err => console.error('[VENDAS] Falha ao iniciar a gravação de vendas:', err.message));
   console.log(`====================================================`);
   console.log(`🏍️  CAPAXERO CLOUD — PLATAFORMA DE TELEMETRIA & IOT`);
   console.log(`====================================================`);

@@ -12,6 +12,7 @@ const wsManager = require('../services/websocket');
 const { getUserFromToken, refreshSessionsForUser, invalidateSessionsForUser } = require('./auth');
 const { getDatabaseUrl } = require('../config/db');
 const historyRepo = require('../db/repositories/transactions.repo');
+const liveSalesRepo = require('../db/repositories/liveSales.repo');
 const { APP_DOWNLOAD_DIR, getPublishedRelease, publishRelease, getCurrentManifest } = require('../services/appRelease');
 
 // Configuração de upload de vídeo para a rota de admin
@@ -308,6 +309,13 @@ router.get('/admin/history-summary', async (req, res) => {
 
   try {
     const data = await historyRepo.getGlobalHistorySummary(user);
+    try {
+      const live = await liveSalesRepo.getLiveSalesTotals(data.importedAt || null, visibleDevnos(user));
+      data.txCount += live.txCount;
+      data.totalCents += live.totalCents;
+    } catch (err) {
+      console.error('[VENDAS] Resumo global sem as vendas gravadas no banco:', err.message);
+    }
     return res.json({ success: true, data });
   } catch (error) {
     console.error('[API] Erro ao buscar resumo histórico global:', error);
@@ -1138,8 +1146,8 @@ router.get('/admin/dashboard-history', async (req, res) => {
     const importedAtMs = archived.importedAt ? new Date(archived.importedAt).getTime() : 0;
     const archivedRows = archived.transactions.map(archivedTransactionPayload);
     const seen = new Set(archivedRows.map(transactionKey));
-    const recentRows = store.getTransactions(20000, user)
-      .filter(t => (!t.status || t.status === 'APPROVED') && t.timestamp && new Date(t.timestamp).getTime() > importedAtMs)
+    const recentRows = (await getRecentSales(user, archived.importedAt))
+      .filter(t => new Date(t.timestamp).getTime() > importedAtMs)
       .map(liveTransactionPayload)
       .filter(t => {
         const key = transactionKey(t);
@@ -1163,6 +1171,36 @@ router.get('/admin/dashboard-history', async (req, res) => {
   }
 });
 
+// Máquinas que o usuário enxerga (null = todas, para o admin)
+function visibleDevnos(user) {
+  if (!user || user.role === 'CRPADMIN') return null;
+  return store.getTotemsList(user).map(t => t.devno);
+}
+
+/**
+ * Vendas aprovadas depois de `sinceIso` (o corte do arquivo importado). O JSON do servidor
+ * só guarda as últimas 1.000 vendas da rede; a tabela live_transactions guarda todas
+ * (services/liveSalesSync.js). Junta as duas, sem duplicar. Se o banco falhar, usa só o JSON.
+ */
+async function getRecentSales(user, sinceIso) {
+  const sinceMs = sinceIso ? new Date(sinceIso).getTime() : 0;
+  const fromJson = (store.getTransactions(20000, user) || [])
+    .filter(t => (!t.status || t.status === 'APPROVED') && t.timestamp && new Date(t.timestamp).getTime() > sinceMs);
+  let fromDb = [];
+  try {
+    fromDb = await liveSalesRepo.getLiveSalesSince(sinceIso, visibleDevnos(user));
+  } catch (err) {
+    console.error('[VENDAS] Não foi possível ler as vendas gravadas no banco; usando só as do servidor:', err.message);
+  }
+  const seen = new Set();
+  return [...fromJson, ...fromDb].filter(t => {
+    const key = transactionKey(t);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
  * Vendas desta máquina que aconteceram DEPOIS do corte do arquivo Postgres (ou o
  * histórico inteiro da máquina, se o arquivo nem existir neste ambiente). O histórico é
@@ -1170,11 +1208,8 @@ router.get('/admin/dashboard-history', async (req, res) => {
  * "Histórico" (Postgres, até {sinceIso}) se contradizerem em silêncio, esta função conta
  * exatamente o que ficou de fora e a UI presta contas dos dois números juntos.
  */
-function buildLiveDelta(devno, sinceIso) {
-  const sinceMs = sinceIso ? new Date(sinceIso).getTime() : 0;
-  const rows = store.transactions.filter(t =>
-    t.devno === devno && t.status === 'APPROVED' && t.timestamp && new Date(t.timestamp).getTime() > sinceMs
-  );
+async function buildLiveDelta(user, devno, sinceIso) {
+  const rows = (await getRecentSales(user, sinceIso)).filter(t => t.devno === devno);
   return {
     since: sinceIso || null,
     txCount: rows.length,
@@ -1292,7 +1327,7 @@ router.get('/admin/totems/:devno/history', async (req, res) => {
         available: true,
         reason: null,
         ...history,
-        liveDelta: buildLiveDelta(devno, history.snapshot.importedAt)
+        liveDelta: await buildLiveDelta(user, devno, history.snapshot.importedAt)
       }
     });
   } catch (err) {

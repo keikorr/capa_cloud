@@ -3788,10 +3788,23 @@ class CapaxeroDashboard {
     return this._sheetJSPromise;
   }
 
-  // Todas as vendas da máquina (todas as páginas da API; sem API, o que está carregado no painel)
+  // Vendas da máquina já carregadas no painel (o Dashboard junta o arquivo e as vendas novas)
+  panelStationSales(devno) {
+    return (this.transactions || [])
+      .filter(t => (t.devno === devno || t.totemId === devno) && !(t.status && t.status !== 'APPROVED'))
+      .map(t => ({
+        publicId: t.publicId || t.id || null, orderId: t.orderId || null, occurredAt: t.timestamp,
+        modeLabel: t.modeLabel || t.mode, mode: t.mode, paymentMethod: t.paymentMethod, cardBrand: t.cardBrand,
+        amountCents: Math.round(Number(t.amount || 0) * 100)
+      }));
+  }
+
+  // Todas as vendas da máquina. Com banco, a rota de histórico só pagina o arquivo importado:
+  // as vendas feitas depois da importação vêm do que o painel já carregou (mesma junção da
+  // tabela da aba de histórico), sem duplicar.
   async fetchAllStationSales(devno) {
-    const rows = [];
-    let summary = null, coupons = [], total = Infinity;
+    const archived = [];
+    let summary = null, coupons = [], importedAt = null, total = Infinity;
     try {
       for (let offset = 0, guard = 0; offset < total && guard < 250; guard++) {
         const res = await fetch(`/api/v1/admin/totems/${encodeURIComponent(devno)}/history?limit=200&offset=${offset}`, {
@@ -3799,20 +3812,29 @@ class CapaxeroDashboard {
         }).then(r => r.json());
         if (!res.success || !res.data) throw new Error(res.message || 'Histórico indisponível');
         const data = res.data;
-        if (offset === 0) { summary = data.summary || null; coupons = data.coupons?.rows || []; }
+        if (offset === 0) { summary = data.summary || null; coupons = data.coupons?.rows || []; importedAt = data.snapshot?.importedAt || null; }
         total = Number(data.page?.total ?? 0);
         const page = data.transactions || [];
-        rows.push(...page);
+        archived.push(...page);
         if (!page.length) break;
         offset += page.length;
       }
-      return { rows, summary, coupons, source: 'api' };
     } catch (_) {
-      const local = (this.transactions || [])
-        .filter(t => (t.devno === devno || t.totemId === devno) && !(t.status && t.status !== 'APPROVED'))
-        .map(t => ({ occurredAt: t.timestamp, modeLabel: t.mode, paymentMethod: t.paymentMethod, cardBrand: t.cardBrand, amountCents: Math.round(Number(t.amount || 0) * 100), orderId: t.orderId }));
-      return { rows: local, summary: null, coupons: [], source: 'local' };
+      return { rows: this.panelStationSales(devno), summary: null, coupons: [], recentCount: 0, importedAt: null, source: 'local' };
     }
+
+    const importedAtMs = importedAt ? new Date(importedAt).getTime() : 0;
+    const recent = this.panelStationSales(devno).filter(t => t.occurredAt && new Date(t.occurredAt).getTime() > importedAtMs);
+    const seenIds = new Set(), seenStamps = new Set();
+    const rows = [...recent, ...archived].filter(t => {
+      const id = t.publicId || t.orderId;
+      const stamp = `${new Date(t.occurredAt).getTime()}|${t.amountCents}`;
+      if ((id && seenIds.has(id)) || seenStamps.has(stamp)) return false;
+      if (id) seenIds.add(id);
+      seenStamps.add(stamp);
+      return true;
+    });
+    return { rows, summary, coupons, recentCount: rows.length - archived.length, importedAt, source: 'api' };
   }
 
   async exportStationHistory() {
@@ -3825,7 +3847,7 @@ class CapaxeroDashboard {
     try {
       const station = this.stations.find(s => s.devno === devno);
       const name = station?.nome || devno;
-      const { rows, summary, coupons } = await this.fetchAllStationSales(devno);
+      const { rows, coupons, recentCount, importedAt } = await this.fetchAllStationSales(devno);
       if (!rows.length) { this.showToast('Esta máquina ainda não tem vendas para exportar.', 'warn'); return; }
 
       const sorted = [...rows].sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt));
@@ -3864,7 +3886,7 @@ class CapaxeroDashboard {
           ['Exportado em', new Date().toLocaleString('pt-BR')],
           ['Vendas', sales.length], ['Faturamento (R$)', totalCents / 100], ['Ticket médio (R$)', sales.length ? totalCents / 100 / sales.length : 0],
           ['Primeira venda', first ? first.toLocaleString('pt-BR') : '—'], ['Última venda', last ? last.toLocaleString('pt-BR') : '—'],
-          ...(summary && Number(summary.txCount) !== sales.length ? [['Observação', `O servidor informa ${summary.txCount} vendas no total.`]] : [])
+          ...(recentCount > 0 ? [['Origem', `${sales.length - recentCount} do histórico importado + ${recentCount} feitas depois da importação (${new Date(importedAt).toLocaleDateString('pt-BR')})`]] : [])
         ]);
         ['B6', 'B7'].forEach(c => { if (resumo[c]) resumo[c].z = '"R$" #,##0.00'; });
         resumo['!cols'] = [{ wch: 18 }, { wch: 40 }];
