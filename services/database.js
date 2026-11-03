@@ -116,6 +116,7 @@ class RelationalDatabase {
     if (!Array.isArray(this.tables.supplies)) this.tables.supplies = [];
     if (!Array.isArray(this.tables.supplyInstalls)) this.tables.supplyInstalls = [];
     if (!Array.isArray(this.tables.costItems)) this.tables.costItems = [];
+    if (!Array.isArray(this.tables.omLinks)) this.tables.omLinks = [];
     if (!this.tables.costSettings || typeof this.tables.costSettings !== 'object') this.tables.costSettings = { annualAdjustmentPct: 0 };
 
     // Migração: cupons criados antes do controle por CPF
@@ -1250,6 +1251,31 @@ class RelationalDatabase {
     return alert;
   }
 
+  // --- Link do técnico por OM ---
+  // O token fica numa tabela própria, nunca dentro da OM: as OMs abertas são enviadas
+  // pelo WebSocket para todas as conexões e o link não pode vazar por ali.
+  getOmLinkToken(alertId, author = 'Sistema') {
+    const existing = this.tables.omLinks.find(l => l.alertId === alertId);
+    if (existing) return existing.token;
+    const token = crypto.randomBytes(24).toString('base64url');
+    this.tables.omLinks.push({ token, alertId, createdAt: new Date().toISOString(), createdBy: author });
+    this.save();
+    return token;
+  }
+
+  // Gera um link novo; o anterior deixa de funcionar
+  regenerateOmLinkToken(alertId, author = 'Sistema') {
+    this.tables.omLinks = this.tables.omLinks.filter(l => l.alertId !== alertId);
+    return this.getOmLinkToken(alertId, author);
+  }
+
+  getAlertByOmLinkToken(token) {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+    const link = this.tables.omLinks.find(l => l.token === token);
+    if (!link) return null;
+    return this.tables.alerts.find(a => a.id === link.alertId && a.type === 'MAINTENANCE') || null;
+  }
+
   getAlerts(activeOnly = false, userFilter = null) {
     let alerts = this.tables.alerts;
     if (userFilter && userFilter.role !== 'CRPADMIN') {
@@ -1303,6 +1329,10 @@ class RelationalDatabase {
         t.status = 'IDLE';
       }
     });
+
+    // Links de técnico das OMs apagadas deixam de existir
+    const remaining = new Set(this.tables.alerts.map(a => a.id));
+    this.tables.omLinks = this.tables.omLinks.filter(l => remaining.has(l.alertId));
 
     this.save();
     return true;
@@ -1761,6 +1791,30 @@ class RelationalDatabase {
   // ==========================================
   // CUPONS & VOUCHERS QR CODE
   // ==========================================
+  // --- Dono do cupom ---
+  // ownerId null = cupom da rede (admin). Dono e funcionário só enxergam e gerenciam os
+  // cupons da conta do dono; o admin enxerga e gerencia todos.
+  couponOwnerIdFor(user) {
+    if (!user || user.role === 'CRPADMIN') return null;
+    return user.role === 'EMPLOYEE' ? user.employerId : user.id;
+  }
+
+  canManageCoupon(user, coupon) {
+    if (!user || !coupon) return false;
+    if (user.role === 'CRPADMIN') return true;
+    return Boolean(coupon.ownerId) && coupon.ownerId === this.couponOwnerIdFor(user);
+  }
+
+  // Cupom de dono só vale nas máquinas dele. Sem máquina informada, mantém o comportamento antigo.
+  couponValidOnTotem(coupon, totemId) {
+    if (!coupon?.ownerId) return true;
+    const clean = String(totemId || '').trim().toUpperCase();
+    if (!clean) return true;
+    const owner = this.tables.users.find(u => u.id === coupon.ownerId);
+    const totem = this.tables.totems.find(t => String(t.devno).toUpperCase() === clean);
+    return Boolean(owner && totem && this.userOwnsTotem(owner, totem));
+  }
+
   getCouponsList() {
     return (this.tables.coupons || []).map(c => ({
       ...c,
@@ -1872,6 +1926,8 @@ class RelationalDatabase {
       currentUsages,
       isUsed: currentUsages >= maxUsages,
       redemptions: existing && Array.isArray(existing.redemptions) ? existing.redemptions : [],
+      // Conta dona do cupom (null = rede/admin). Editar sem informar mantém o dono atual.
+      ownerId: data.ownerId !== undefined ? (data.ownerId || null) : (existing?.ownerId || null),
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -1947,6 +2003,9 @@ class RelationalDatabase {
     if (!coupon) return null;
 
     const cleanTotem = (totemId || details.totemId || '').trim().toUpperCase();
+    if (!this.couponValidOnTotem(coupon, cleanTotem)) {
+      return { error: 'COUPON_NOT_ALLOWED_ON_THIS_TOTEM', message: `Este cupom não é válido para a máquina ${totemId}.` };
+    }
     if (coupon.allowedTotems && coupon.allowedTotems.length > 0 && cleanTotem) {
       const isAllowed = coupon.allowedTotems.some(t => t === cleanTotem || t === 'TODAS');
       if (!isAllowed) {
@@ -1992,9 +2051,11 @@ class RelationalDatabase {
     return coupon;
   }
 
-  resetCoupons(scope = 'ALL') {
+  // `onlyFor` (opcional) restringe aos cupons que aquele usuário gerencia
+  resetCoupons(scope = 'ALL', onlyFor = null) {
     let count = 0;
     for (const cp of (this.tables.coupons || [])) {
+      if (onlyFor && !this.canManageCoupon(onlyFor, cp)) continue;
       cp.isUsed = false;
       cp.usedAt = null;
       cp.usedByTotem = null;

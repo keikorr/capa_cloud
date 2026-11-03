@@ -603,12 +603,65 @@ router.post('/totem/cycle-complete', (req, res) => {
   });
 });
 
+// --- Cupons por conta ---
+// Cada cupom pertence a quem o criou (ownerId; null = rede/admin). O painel só mostra e
+// deixa alterar os cupons da própria conta; o admin vê e gerencia todos.
+function panelUser(req) {
+  return getUserFromToken(req.headers.authorization || req.query.token);
+}
+
+function requirePanelUser(req, res) {
+  const user = panelUser(req);
+  if (!user) {
+    res.status(401).json({ success: false, message: 'Entre no painel para gerenciar cupons.' });
+    return null;
+  }
+  return user;
+}
+
+// Cupom que o usuário pode alterar; responde 404 se não existir ou for de outra conta
+function requireOwnCoupon(req, res, user) {
+  const coupon = store.getCoupon(req.params.code);
+  if (!coupon || !store.canManageCoupon(user, coupon)) {
+    res.status(404).json({ success: false, message: 'Cupom não encontrado.' });
+    return null;
+  }
+  return coupon;
+}
+
+// Máquinas que um dono/funcionário pode escolher no cupom: só as dele
+function invalidCouponTotems(user, allowedTotems) {
+  if (!user || user.role === 'CRPADMIN' || !Array.isArray(allowedTotems)) return [];
+  return allowedTotems.filter(t => t && t !== 'TODAS' && t !== 'ALL' && !store.canUserSeeTotem(user, String(t).trim()));
+}
+
+// Admin pode criar/passar o cupom para um dono; os demais sempre criam para a própria conta
+function resolveCouponOwner(user, requested) {
+  if (user.role !== 'CRPADMIN') return { ownerId: store.couponOwnerIdFor(user) };
+  if (requested === undefined) return {};
+  if (!requested) return { ownerId: null };
+  const target = store.getUserById(requested);
+  if (!target || target.role !== 'OWNER') return { error: 'Dono não encontrado.' };
+  return { ownerId: target.id };
+}
+
 /**
  * GET /api/v1/coupons
- * Lista todos os cupons cadastrados na central
+ * Painel (com login): só os cupons da conta; o admin vê todos, com o nome do dono.
+ * Sem login: lista pública usada pelas máquinas (comportamento anterior, mantido).
  */
 router.get('/coupons', (req, res) => {
-  const list = store.getCouponsList();
+  const user = panelUser(req);
+  let list = store.getCouponsList();
+  if (user) {
+    list = list.filter(c => store.canManageCoupon(user, c));
+    if (user.role === 'CRPADMIN') {
+      list = list.map(c => {
+        const owner = c.ownerId ? store.getUserById(c.ownerId) : null;
+        return { ...c, ownerName: owner ? (owner.responsible_name || owner.company_name || owner.username) : null };
+      });
+    }
+  }
   return res.json({
     code: 0,
     success: true,
@@ -621,6 +674,8 @@ router.get('/coupons', (req, res) => {
  * Cria ou atualiza um cupom com definição de quantidade de usos
  */
 router.post('/coupons', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
   if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
   const {
     code, description, discountPercent, applicableMode,
@@ -631,6 +686,17 @@ router.post('/coupons', (req, res) => {
     return res.status(400).json({ success: false, message: 'Código do cupom é obrigatório.' });
   }
 
+  // O código é único na rede: não deixa sobrescrever o cupom de outra conta
+  const existing = store.getCoupon(code);
+  if (existing && !store.canManageCoupon(user, existing)) {
+    return res.status(409).json({ success: false, message: 'Este código já está em uso. Escolha outro.' });
+  }
+  if (invalidCouponTotems(user, allowedTotems).length) {
+    return res.status(403).json({ success: false, message: 'Escolha apenas máquinas da sua conta.' });
+  }
+  const owner = resolveCouponOwner(user, req.body.ownerId);
+  if (owner.error) return res.status(400).json({ success: false, message: owner.error });
+
   try {
     const coupon = store.addCoupon({
       code,
@@ -640,7 +706,8 @@ router.post('/coupons', (req, res) => {
       allowedTotems,
       maxUsages,
       maxUsagesPerCpf,
-      requireCpf
+      requireCpf,
+      ...owner
     });
 
     wsManager.broadcastDashboardUpdate();
@@ -662,18 +729,23 @@ router.post('/coupons', (req, res) => {
  * Edita um cupom existente preservando os usos e os CPFs já registrados
  */
 router.put('/coupons/:code', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
   if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
-  const { code } = req.params;
-  const existing = store.getCoupon(code);
-
-  if (!existing) {
-    return res.status(404).json({ success: false, message: 'Cupom não encontrado para edição.' });
-  }
+  const existing = requireOwnCoupon(req, res, user);
+  if (!existing) return;
 
   const {
     description, discountPercent, applicableMode,
     maxUsages, allowedTotems, maxUsagesPerCpf, requireCpf
   } = req.body;
+
+  if (invalidCouponTotems(user, allowedTotems).length) {
+    return res.status(403).json({ success: false, message: 'Escolha apenas máquinas da sua conta.' });
+  }
+  // Só o admin troca o dono do cupom (ex.: passar um cupom antigo para o dono certo)
+  const owner = user.role === 'CRPADMIN' ? resolveCouponOwner(user, req.body.ownerId) : {};
+  if (owner.error) return res.status(400).json({ success: false, message: owner.error });
 
   try {
     // Campos omitidos mantêm o valor atual do cupom
@@ -685,7 +757,8 @@ router.put('/coupons/:code', (req, res) => {
       allowedTotems: allowedTotems !== undefined ? allowedTotems : existing.allowedTotems,
       maxUsages: maxUsages !== undefined ? maxUsages : existing.maxUsages,
       maxUsagesPerCpf: maxUsagesPerCpf !== undefined ? maxUsagesPerCpf : existing.maxUsagesPerCpf,
-      requireCpf: requireCpf !== undefined ? requireCpf : existing.requireCpf
+      requireCpf: requireCpf !== undefined ? requireCpf : existing.requireCpf,
+      ...owner
     });
 
     wsManager.broadcastDashboardUpdate();
@@ -707,7 +780,10 @@ router.put('/coupons/:code', (req, res) => {
  * Remove o registro de um CPF, liberando-o para utilizar o cupom novamente
  */
 router.delete('/coupons/:code/redemptions/:id', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
   if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  if (!requireOwnCoupon(req, res, user)) return;
   const { code, id } = req.params;
   const updated = store.removeCouponRedemption(code, id);
 
@@ -735,7 +811,10 @@ router.delete('/coupons/:code/redemptions/:id', (req, res) => {
  * Exclui um cupom
  */
 router.delete('/coupons/:code', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
   if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  if (!requireOwnCoupon(req, res, user)) return;
   const { code } = req.params;
   const deleted = store.deleteCoupon(code);
 
@@ -758,7 +837,10 @@ router.delete('/coupons/:code', (req, res) => {
  * Restaura contagem de usos de um cupom específico
  */
 router.post('/coupons/:code/reset', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
   if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  if (!requireOwnCoupon(req, res, user)) return;
   const { code } = req.params;
   const reset = store.resetCoupon(code);
 
@@ -795,6 +877,14 @@ router.get('/coupons/:code', (req, res) => {
   }
 
   const reqTotem = (req.query.totemId || req.query.totem || '').trim().toUpperCase();
+  if (!store.couponValidOnTotem(coupon, reqTotem)) {
+    return res.status(403).json({
+      code: 403,
+      success: false,
+      error: 'COUPON_NOT_ALLOWED_ON_THIS_TOTEM',
+      message: `Este cupom não é válido para a máquina ${reqTotem}.`
+    });
+  }
   if (coupon.allowedTotems && coupon.allowedTotems.length > 0 && reqTotem) {
     const isAllowed = coupon.allowedTotems.some(t => {
       const u = String(t).toUpperCase().trim();
@@ -1037,6 +1127,9 @@ router.post('/coupons/:code/redeem', (req, res) => {
  * Lista os CPFs que já utilizaram o cupom (exibido na aba Cupons do painel)
  */
 router.get('/coupons/:code/redemptions', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (!requireOwnCoupon(req, res, user)) return;
   const { code } = req.params;
   const redemptions = store.getCouponRedemptions(code);
 
@@ -1071,7 +1164,11 @@ router.get('/coupons/:code/redemptions', (req, res) => {
  * Histórico consolidado de todos os CPFs que utilizaram cupons na rede
  */
 router.get('/coupons-redemptions', (req, res) => {
-  const rows = store.getAllCouponRedemptions().map(r => ({
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  const rows = store.getAllCouponRedemptions()
+    .filter(r => store.canManageCoupon(user, store.getCoupon(r.couponCode)))
+    .map(r => ({
     ...r,
     cpfFormatted: r.cpfFormatted || (r.cpf ? formatCpf(r.cpf) : '—')
   }));
@@ -1092,9 +1189,11 @@ router.get('/coupons-redemptions', (req, res) => {
  * Restaura cupons de teste para não utilizados (para homologação)
  */
 router.post('/coupons/reset-test', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
   if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
   const { scope } = req.body;
-  const resetCount = store.resetCoupons(scope || 'TEST_COUPONS_ONLY');
+  const resetCount = store.resetCoupons(scope || 'TEST_COUPONS_ONLY', user.role === 'CRPADMIN' ? null : user);
 
   wsManager.broadcastDashboardUpdate();
 

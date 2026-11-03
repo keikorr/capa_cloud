@@ -1036,6 +1036,13 @@
 
           <div class="cpf-summary-grid" id="station-history-summary" style="margin-top:14px;"></div>
 
+          <div class="history-toolbar">
+            <span>Vendas da máquina</span>
+            <button type="button" class="btn btn-outline om-btn-sm" id="station-history-export">
+              <svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg> Exportar para Excel
+            </button>
+          </div>
+
           <div class="table-scroll" style="max-height:34vh; margin-top:14px;">
             <table class="data-table">
               <thead>
@@ -1547,6 +1554,7 @@
 
         <div class="om-report-actions modal-actions-sticky">
           <button type="button" class="btn btn-outline" id="omr-print">Imprimir</button>
+          <button type="button" class="btn btn-outline" id="omr-link">Link do técnico</button>
           <span style="flex:1;"></span>
           <button type="button" class="btn btn-outline" id="omr-cancel">Cancelar</button>
           <button type="submit" class="btn btn-primary" id="omr-save">Salvar relatório</button>
@@ -1768,6 +1776,30 @@
   </div>
 
   <!-- ============================================================
+       MODAL — Link do técnico (responder a OM sem login)
+       ============================================================ -->
+  <div class="modal-overlay" id="om-link-modal">
+    <div class="modal-box compact" style="width:min(520px,100%);">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+        <h2>Link do técnico</h2>
+        <button class="modal-close" type="button" style="margin-left:auto;" aria-label="Fechar">✕</button>
+      </div>
+      <p class="sup-hint" id="om-link-subtitle" style="margin:0 0 16px;"></p>
+      <div class="om-link-box">
+        <input class="form-control" id="om-link-url" readonly aria-label="Link do técnico">
+        <button type="button" class="btn btn-primary" id="om-link-copy">Copiar</button>
+      </div>
+      <p class="sup-hint">O técnico abre no celular, sem login, e preenche o relatório de atendimento desta OM. Quem tiver o link consegue responder, então envie só para o técnico.</p>
+      <div class="om-link-actions">
+        <a class="btn btn-outline" id="om-link-whatsapp" target="_blank" rel="noopener">Enviar no WhatsApp</a>
+        <a class="btn btn-outline" id="om-link-open" target="_blank" rel="noopener">Abrir</a>
+        <span style="flex:1;"></span>
+        <button type="button" class="btn btn-danger" id="om-link-regenerate">Gerar novo link</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
        MODAL — Realocar Estação (Mudar Local)
        ============================================================ -->
   <div class="modal-overlay" id="move-modal">
@@ -1858,6 +1890,11 @@
           <label class="field-label">Descrição / Nome da Campanha</label>
           <input type="text" class="form-control" id="nc-desc" placeholder="Ex: Desconto 50% de Inauguração" required>
         </div>
+        <div class="form-group admin-only">
+          <label class="field-label" for="nc-owner">Cupom de</label>
+          <select class="form-control" id="nc-owner"></select>
+          <p class="sup-hint">Só a conta escolhida (e o admin) vê e gerencia este cupom. Cupom de dono vale só nas máquinas dele.</p>
+        </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
           <div class="form-group">
             <label class="field-label">Porcentagem de Desconto (%) *</label>
@@ -1941,6 +1978,11 @@
           <div class="form-group">
             <label class="field-label">Descrição / Nome da Campanha</label>
             <input type="text" class="form-control" id="ec-desc" required>
+          </div>
+          <div class="form-group admin-only">
+            <label class="field-label" for="ec-owner">Cupom de</label>
+            <select class="form-control" id="ec-owner"></select>
+            <p class="sup-hint">Só a conta escolhida (e o admin) vê e gerencia este cupom. Cupom de dono vale só nas máquinas dele.</p>
           </div>
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
