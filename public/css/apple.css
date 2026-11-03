@@ -1203,6 +1203,24 @@ body.is-employee .sup-owner-only { display: none !important; }
 .sup-replace-note[hidden] { display: none; }
 
 /* ============================================================
+   Custos operacionais e relatórios
+   ============================================================ */
+.cost-adjust { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; }
+.cost-adjust .form-control { min-height: 30px; padding: 4px 10px; text-align: right; }
+.cost-summary { padding: 14px 20px; border-top: 1px solid var(--separator); color: var(--text-muted); font-size: 13.5px; }
+.cost-summary b { color: var(--text); font-variant-numeric: tabular-nums; }
+.cost-summary:empty { display: none; }
+
+#report-modal [hidden] { display: none !important; }
+.report-machines { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; margin-bottom: 10px; padding: 2px; }
+.report-machine { align-items: center; }
+.report-machine-name { flex: 1; min-width: 0; font-weight: 600; }
+.report-machine-name small { display: block; color: var(--text-muted); font-size: 12px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-machine-stats { color: var(--text-muted); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.report-preview { color: var(--text-muted); font-size: 13px; }
+.report-preview:empty { display: none; }
+
+/* ============================================================
    Toast, mapa e utilidades
    ============================================================ */
 .toast-msg {

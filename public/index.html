@@ -89,6 +89,7 @@
       <button class="nav-tab-btn admin-only" data-page="manutencao" id="tab-manutencao" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.8 2.8-2-2 2.8-2.8z"/></svg><span>Manutenção</span></button>
       <button class="nav-tab-btn" data-page="insumos" id="tab-insumos" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><path d="M9 3h6M10 3v4.5L5.6 15A4 4 0 009 21h6a4 4 0 003.4-6L14 7.5V3"/><path d="M7.5 14h9"/></svg><span>Insumos</span></button>
       <button class="nav-tab-btn" data-page="dashboard"><svg class="i" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19V2"/></svg><span>Dashboard</span></button>
+      <button class="nav-tab-btn admin-only" data-page="custos" id="tab-custos" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg><span>Custos</span></button>
       <button class="nav-tab-btn" data-page="coupons" id="tab-coupons"><svg class="i" viewBox="0 0 24 24"><path d="M3 8a2 2 0 012-2h14a2 2 0 012 2v2a2 2 0 000 4v2a2 2 0 01-2 2H5a2 2 0 01-2-2v-2a2 2 0 000-4V8z"/><path d="M10 6v12" stroke-dasharray="2 2"/></svg><span>Cupons &amp; Vouchers</span></button>
       <button class="nav-tab-btn admin-only" data-page="cadastros" id="tab-cadastros" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0114 0M17 8h5M19.5 5.5v5"/></svg><span>Cadastros</span></button>
       <button class="nav-tab-btn" data-page="funcionarios" id="tab-funcionarios" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 11l2 2 4-4"/></svg><span>Funcionários</span></button>
@@ -416,6 +417,7 @@
               <input type="date" id="dash-range-to" aria-label="Data final">
             </label>
           </div>
+          <button class="btn btn-primary admin-only" id="btn-open-report" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg> Gerar relatório</button>
         </div>
       </div>
 
@@ -717,6 +719,72 @@
   <!-- ============================================================
        PÁGINA — CONTROLE DE INSUMOS POR MÁQUINA
        ============================================================ -->
+  <!-- ============================================================
+       PÁGINA — CUSTOS OPERACIONAIS (base dos relatórios, só admin)
+       ============================================================ -->
+  <main class="page admin-only" id="page-custos">
+    <div>
+      <div class="page-head">
+        <div>
+          <h1>Custos</h1>
+          <p>Custos operacionais usados nos relatórios. Os gerais valem para todas as máquinas; ajuste numa máquina quando ela for diferente.</p>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-outline" id="btn-costs-report" type="button">Gerar relatório</button>
+          <button class="btn btn-primary" id="btn-cost-new-general" type="button">+ Custo geral</button>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-card-head" style="flex-wrap:wrap; gap:12px;">
+          <h2>Custos gerais</h2>
+          <span class="count" id="costs-general-count">0</span>
+          <form class="cost-adjust" id="form-cost-settings" style="margin-left:auto;">
+            <label for="cost-annual-adj">Reajuste anual dos fixos</label>
+            <input class="form-control" id="cost-annual-adj" inputmode="decimal" style="width:76px;">
+            <span>%</span>
+            <button class="btn btn-outline om-btn-sm" type="submit">Salvar</button>
+          </form>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Item</th><th>Tipo</th><th>Valor</th><th>Situação</th><th style="text-align:right;">Ações</th></tr></thead>
+            <tbody id="costs-general-tbody"></tbody>
+          </table>
+        </div>
+        <div class="cost-summary" id="costs-general-summary"></div>
+      </div>
+
+      <div class="table-card" style="margin-top:20px;">
+        <div class="table-card-head" style="flex-wrap:wrap; gap:12px;">
+          <h2>Por máquina</h2>
+          <select class="form-control" id="costs-machine-select" style="width:auto; min-width:240px; margin-left:auto;" aria-label="Máquina"></select>
+          <button class="btn btn-outline om-btn-sm" id="btn-cost-new-machine" type="button">+ Custo só desta máquina</button>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Item</th><th>Origem</th><th>Tipo</th><th>Valor</th><th>Situação</th><th style="text-align:right;">Ações</th></tr></thead>
+            <tbody id="costs-machine-tbody"></tbody>
+          </table>
+        </div>
+        <div class="cost-summary" id="costs-machine-summary"></div>
+      </div>
+
+      <div class="table-card" style="margin-top:20px;">
+        <div class="table-card-head">
+          <h2>Resumo por máquina</h2>
+          <span class="count" id="costs-overview-count">0</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Máquina</th><th>Local</th><th>Ajustes</th><th>Fixo mensal cobrado</th><th>Percentuais cobrados</th><th style="text-align:right;"></th></tr></thead>
+            <tbody id="costs-overview-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
   <main class="page" id="page-insumos">
     <div>
       <div class="page-head">
@@ -1500,7 +1568,7 @@
         <div style="display:grid; gap:14px;">
           <div>
             <label class="field-label" for="sup-name">Nome *</label>
-            <input class="form-control" id="sup-name" maxlength="60" placeholder="Ex.: Sanitizante 5 L, Fragrância, Filtro" required>
+            <input class="form-control" id="sup-name" maxlength="60" placeholder="Ex.: Sanitizante, Finalizador" required>
           </div>
           <div class="om-grid om-grid-2">
             <div>
@@ -1573,6 +1641,127 @@
         <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
           <button type="button" class="btn btn-outline" data-close-modal="supply-install-modal">Cancelar</button>
           <button type="submit" class="btn btn-primary" id="sup-inst-save">Confirmar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       MODAL — Custo operacional (geral, ajuste ou só da máquina)
+       ============================================================ -->
+  <div class="modal-overlay admin-only" id="cost-modal">
+    <div class="modal-box compact" style="width:min(480px,100%);">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+        <h2 id="cost-modal-title">Novo custo</h2>
+        <button class="modal-close" type="button" style="margin-left:auto;" aria-label="Fechar">✕</button>
+      </div>
+      <p class="sup-hint" id="cost-modal-scope" style="margin:0 0 16px;"></p>
+      <form id="form-cost" novalidate>
+        <div style="display:grid; gap:14px;">
+          <div>
+            <label class="field-label" for="cost-name">Nome *</label>
+            <input class="form-control" id="cost-name" maxlength="60" placeholder="Ex.: Aluguel, Energia, Marketing">
+          </div>
+          <div>
+            <span class="field-label">Tipo *</span>
+            <div class="segmented" id="cost-kind" role="group" aria-label="Tipo de custo">
+              <button type="button" data-kind="FIXED" class="active">Valor mensal (R$)</button>
+              <button type="button" data-kind="PERCENT">% do resultado</button>
+            </div>
+            <p class="sup-hint" id="cost-kind-hint"></p>
+          </div>
+          <div>
+            <label class="field-label" for="cost-value" id="cost-value-label">Valor mensal (R$) *</label>
+            <input class="form-control" id="cost-value" inputmode="decimal" placeholder="Ex.: 400,00">
+          </div>
+          <label class="om-close-toggle" style="margin:0; background:var(--fill-2);">
+            <input type="checkbox" id="cost-exempt">
+            <span><b>Isento</b><small>Aparece no relatório como "Isento" e não é cobrado</small></span>
+          </label>
+        </div>
+        <div class="auth-error-msg om-report-error" id="cost-error" role="alert" style="margin-top:14px;"></div>
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
+          <button type="button" class="btn btn-outline" data-close-modal="cost-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="cost-save">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       MODAL — Gerar relatório (geral, por dono, por máquina)
+       ============================================================ -->
+  <div class="modal-overlay admin-only" id="report-modal">
+    <div class="modal-box" style="width:min(640px,100%);">
+      <div class="modal-sticky-head">
+        <div>
+          <h2>Gerar relatório</h2>
+          <div class="detail-loc">Ciclos, faturamento, custos e resultado líquido no padrão do relatório mensal</div>
+        </div>
+        <button class="modal-close" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <form id="form-report" class="modal-body" novalidate style="display:grid; gap:16px;">
+        <div>
+          <span class="field-label">Tipo de relatório</span>
+          <div class="segmented" id="report-type" role="group" aria-label="Tipo de relatório">
+            <button type="button" data-type="geral" class="active">Geral</button>
+            <button type="button" data-type="dono">Por dono</button>
+            <button type="button" data-type="maquina">Por máquina</button>
+          </div>
+        </div>
+        <div id="report-owner-wrap" hidden>
+          <label class="field-label" for="report-owner">Dono</label>
+          <select class="form-control" id="report-owner"></select>
+        </div>
+        <div id="report-machine-wrap" hidden>
+          <label class="field-label" for="report-machine">Máquina</label>
+          <select class="form-control" id="report-machine"></select>
+        </div>
+        <div>
+          <span class="field-label">Período</span>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <div class="date-range" style="display:inline-flex;">
+              <label class="date-range-field"><span>De</span><input type="date" id="report-from" aria-label="Data inicial"></label>
+              <span class="date-range-sep" aria-hidden="true">–</span>
+              <label class="date-range-field"><span>Até</span><input type="date" id="report-to" aria-label="Data final"></label>
+            </div>
+            <button type="button" class="btn btn-outline om-btn-sm" data-report-preset="this-month">Mês atual</button>
+            <button type="button" class="btn btn-outline om-btn-sm" data-report-preset="last-month">Mês anterior</button>
+            <button type="button" class="btn btn-outline om-btn-sm" data-report-preset="dashboard">Período do dashboard</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="report-cost-mode">Custos fixos</label>
+          <select class="form-control" id="report-cost-mode">
+            <option value="month">Um mês cheio (relatório mensal)</option>
+            <option value="prorated">Proporcional aos dias do período</option>
+          </select>
+        </div>
+        <div id="report-machines-wrap">
+          <div class="om-parts-head">
+            <span class="field-label" style="margin:0;">Máquinas incluídas <span class="om-check-count" id="report-machines-count"></span></span>
+            <span style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-outline om-btn-sm" data-report-select="active">Só com vendas</button>
+              <button type="button" class="btn btn-outline om-btn-sm" data-report-select="all">Todas</button>
+              <button type="button" class="btn btn-outline om-btn-sm" data-report-select="none">Nenhuma</button>
+            </span>
+          </div>
+          <div class="report-machines" id="report-machines"></div>
+          <label class="om-close-toggle" style="background:var(--fill-2);">
+            <input type="checkbox" id="report-machine-pages" checked>
+            <span><b>Incluir uma página para cada máquina</b><small>Além do consolidado, gera o relatório individual de cada uma</small></span>
+          </label>
+        </div>
+        <div>
+          <label class="field-label" for="report-note">Observação no relatório <span style="color:var(--text-dim);">(opcional)</span></label>
+          <input class="form-control" id="report-note" maxlength="160" placeholder="Ex.: inclui os dados do Totem #Teste">
+        </div>
+        <div class="auth-error-msg om-report-error" id="report-error" role="alert"></div>
+        <div class="report-preview" id="report-preview"></div>
+        <div class="om-report-actions modal-actions-sticky">
+          <span style="flex:1;"></span>
+          <button type="button" class="btn btn-outline" data-close-modal="report-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="report-generate">Gerar relatório</button>
         </div>
       </form>
     </div>
@@ -2221,6 +2410,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="js/reports.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -368,6 +368,7 @@ class CapaxeroDashboard {
 
     // Toggle de classe global no body para controle seguro via CSS
     document.body.classList.toggle('is-admin', isAdmin);
+    if (!isAdmin) this.clearAdminReportState();
 
     const nameEl = document.getElementById('user-display-name');
     const roleEl = document.getElementById('user-display-role');
@@ -431,6 +432,14 @@ class CapaxeroDashboard {
         tabCadastros.style.setProperty('display', 'none', 'important');
       }
       if (!isAdmin && this.activeTab === 'cadastros') this.switchPage('estacoes');
+    }
+
+    // Custos e relatórios - exclusivo para conta de ADMIN
+    const tabCustos = document.getElementById('tab-custos');
+    if (tabCustos) {
+      if (isAdmin) tabCustos.style.removeProperty('display');
+      else tabCustos.style.setProperty('display', 'none', 'important');
+      if (!isAdmin && this.activeTab === 'custos') this.switchPage('estacoes');
     }
 
     // Manutenção - exclusivo para conta de ADMIN
@@ -627,6 +636,7 @@ class CapaxeroDashboard {
         this.token = null;
         this.currentUser = null;
         document.body.classList.remove('is-admin');
+        this.clearAdminReportState();
         const authScreen = document.getElementById('auth-screen');
         if (authScreen) authScreen.classList.remove('hidden');
         if (profileMenu) profileMenu.classList.remove('open');
@@ -845,7 +855,7 @@ class CapaxeroDashboard {
 
   isPageAllowed(pageId) {
     const isAdmin = this.currentUser?.role === 'CRPADMIN';
-    if (pageId === 'cadastros' || pageId === 'manutencao') return isAdmin;
+    if (pageId === 'cadastros' || pageId === 'manutencao' || pageId === 'custos') return isAdmin;
     if (pageId === 'funcionarios') return this.canManageEmployees();
     if (pageId === 'dashboard') return this.can('viewRevenue');
     if (pageId === 'coupons' || pageId === 'insumos') return this.can('couponsMaintenance');
@@ -891,6 +901,7 @@ class CapaxeroDashboard {
     else if (pageId === 'cadastros') this.renderCadastros();
     else if (pageId === 'funcionarios') this.renderFuncionarios();
     else if (pageId === 'insumos') this.loadSupplies();
+    else if (pageId === 'custos') this.loadCosts();
   }
 
   attachGlobalControls() {
@@ -1597,6 +1608,8 @@ class CapaxeroDashboard {
 
     this.setupOMReportForm();
     this.setupSupplies();
+    this.setupCosts();
+    this.setupReports();
 
     const formOMComment = document.getElementById('form-om-comment');
     if (formOMComment) {
@@ -3982,6 +3995,427 @@ class CapaxeroDashboard {
     setTimeout(() => w.print(), 250);
   }
 
+  // --- CUSTOS OPERACIONAIS (base dos relatórios) ---
+  // Custos e relatórios são exclusivos da conta admin (o servidor também recusa as rotas de custo)
+  isAdminUser() {
+    return this.currentUser?.role === 'CRPADMIN';
+  }
+
+  // Ao sair ou entrar com outra conta, nada de custos/relatórios fica na memória da página
+  clearAdminReportState() {
+    this.costConfig = null;
+    this.costMachine = null;
+    this.reportType = null;
+    ['cost-modal', 'report-modal'].forEach(id => this.closeModal(id));
+    ['costs-general-tbody', 'costs-machine-tbody', 'costs-overview-tbody', 'report-machines'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '';
+    });
+    if (this.activeTab === 'custos') this.switchPage('estacoes');
+  }
+
+  async loadCosts() {
+    if (!this.isAdminUser()) return false;
+    try {
+      const res = await fetch('/api/v1/admin/costs', { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
+      if (!res.success) { this.showToast(res.message || 'Não foi possível carregar os custos.', 'err'); return false; }
+      this.costConfig = res.data;
+      this.renderCosts();
+      return true;
+    } catch (_) {
+      this.showToast('Falha na comunicação com o servidor.', 'err');
+      return false;
+    }
+  }
+
+  // Máquina como aparece nos relatórios: nome e "Local: ponto · endereço"
+  reportMachineInfo(s) {
+    const depot = (this.locais || []).find(l => l.depotno === s.raw?.depotno);
+    const local = depot ? [depot.name, depot.address].filter(Boolean).join(' · ') : (s.local && s.local !== 'Ponto a Cadastrar' ? s.local : '');
+    return { devno: s.devno, name: s.nome, local };
+  }
+
+  costValueLabel(c) {
+    return c.kind === 'PERCENT' ? `${fmtNum(c.value, 2)}% do resultado` : `${fmtBRL(c.value)}/mês`;
+  }
+
+  renderCosts() {
+    const cfg = this.costConfig;
+    if (!cfg) return;
+    const items = cfg.items || [];
+    const general = items.filter(c => c.scope === 'ALL');
+    const kindLabel = (c) => c.kind === 'PERCENT' ? 'Percentual' : 'Fixo mensal';
+    const status = (c) => `<span class="om-chip" data-tone="${c.exempt ? 'neutral' : 'green'}">${c.exempt ? 'Isento' : 'Cobrado'}</span>`;
+
+    document.getElementById('cost-annual-adj').value = String(cfg.settings?.annualAdjustmentPct ?? 0).replace('.', ',');
+    document.getElementById('costs-general-count').textContent = general.length;
+    document.getElementById('costs-general-tbody').innerHTML = general.length ? general.map(c => `
+      <tr>
+        <td style="font-weight:600;">${escHtml(c.name)}</td>
+        <td class="muted">${kindLabel(c)}</td>
+        <td style="font-variant-numeric:tabular-nums;">${this.costValueLabel(c)}</td>
+        <td>${status(c)}</td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button class="btn btn-outline om-btn-sm" data-cost-edit="${c.id}">Editar</button>
+          <button class="btn btn-danger om-btn-sm" data-cost-delete="${c.id}" style="margin-left:4px;">Remover</button>
+        </td>
+      </tr>`).join('') : `<tr><td colspan="5" class="sup-empty-cell">Nenhum custo geral cadastrado.</td></tr>`;
+
+    const generalResult = CpxReports.computeResult({ revenue: 0, cycles: 0, costs: CpxReports.effectiveCosts(items, '__geral__'), annualAdjustmentPct: cfg.settings?.annualAdjustmentPct });
+    const pctCharged = general.filter(c => c.kind === 'PERCENT' && !c.exempt).map(c => `${escHtml(c.name)} ${fmtNum(c.value, 2)}%`);
+    document.getElementById('costs-general-summary').innerHTML = `Custo fixo mensal cobrado por máquina: <b>${fmtBRL(generalResult.fixed)}</b>${pctCharged.length ? ` · mais ${pctCharged.join(' e ')} sobre o resultado positivo` : ''}`;
+
+    // Seletor de máquina
+    const sel = document.getElementById('costs-machine-select');
+    const stations = [...(this.stations || [])].sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    const current = this.costMachine && stations.some(s => s.devno === this.costMachine) ? this.costMachine : stations[0]?.devno || '';
+    sel.innerHTML = stations.length ? stations.map(s => `<option value="${escHtml(s.devno)}">${escHtml(s.nome)} — ${escHtml(s.local)}</option>`).join('') : '<option value="">Nenhuma máquina</option>';
+    sel.value = current;
+    this.costMachine = current;
+    this.renderMachineCosts();
+
+    // Resumo
+    document.getElementById('costs-overview-count').textContent = stations.length;
+    document.getElementById('costs-overview-tbody').innerHTML = stations.length ? stations.map(s => {
+      const own = items.filter(c => c.scope === s.devno);
+      const res = CpxReports.computeResult({ revenue: 0, cycles: 0, costs: CpxReports.effectiveCosts(items, s.devno), annualAdjustmentPct: cfg.settings?.annualAdjustmentPct });
+      const pcts = res.percentLines.filter(l => !l.exempt).map(l => `${escHtml(l.name)} ${fmtNum(l.value, 2)}%`).join(', ');
+      return `
+        <tr>
+          <td style="font-weight:600;">${escHtml(s.nome)}</td>
+          <td class="muted">${escHtml(s.local)}</td>
+          <td>${own.length ? `<span class="om-chip" data-tone="blue">${own.length} ajuste${own.length === 1 ? '' : 's'}</span>` : '<span class="muted">Padrão</span>'}</td>
+          <td style="font-weight:600; font-variant-numeric:tabular-nums;">${fmtBRL(res.fixed)}</td>
+          <td class="muted">${pcts || '—'}</td>
+          <td style="text-align:right;"><button class="btn btn-outline om-btn-sm" data-cost-machine="${escHtml(s.devno)}">Ver</button></td>
+        </tr>`;
+    }).join('') : `<tr><td colspan="6" class="sup-empty-cell">Nenhuma máquina cadastrada.</td></tr>`;
+  }
+
+  renderMachineCosts() {
+    const items = this.costConfig?.items || [];
+    const devno = this.costMachine;
+    const tbody = document.getElementById('costs-machine-tbody');
+    const summary = document.getElementById('costs-machine-summary');
+    document.getElementById('btn-cost-new-machine').disabled = !devno;
+    if (!devno) { tbody.innerHTML = `<tr><td colspan="6" class="sup-empty-cell">Cadastre uma máquina para ajustar custos.</td></tr>`; summary.textContent = ''; return; }
+
+    const costs = CpxReports.effectiveCosts(items, devno);
+    const origin = { geral: ['neutral', 'Geral'], ajustado: ['blue', 'Ajustado nesta máquina'], maquina: ['orange', 'Só desta máquina'] };
+    tbody.innerHTML = costs.length ? costs.map(c => {
+      const [tone, label] = origin[c.origin];
+      const actions = c.origin === 'geral'
+        ? `<button class="btn btn-outline om-btn-sm" data-cost-override="${c.id}">Ajustar nesta máquina</button>`
+        : `<button class="btn btn-outline om-btn-sm" data-cost-edit="${c.id}">Editar</button>
+           <button class="btn btn-danger om-btn-sm" data-cost-delete="${c.id}" style="margin-left:4px;">${c.origin === 'ajustado' ? 'Voltar ao geral' : 'Remover'}</button>`;
+      return `
+        <tr>
+          <td style="font-weight:600;">${escHtml(c.name)}</td>
+          <td><span class="om-chip" data-tone="${tone}">${label}</span></td>
+          <td class="muted">${c.kind === 'PERCENT' ? 'Percentual' : 'Fixo mensal'}</td>
+          <td style="font-variant-numeric:tabular-nums;">${this.costValueLabel(c)}</td>
+          <td><span class="om-chip" data-tone="${c.exempt ? 'neutral' : 'green'}">${c.exempt ? 'Isento' : 'Cobrado'}</span></td>
+          <td style="text-align:right; white-space:nowrap;">${actions}</td>
+        </tr>`;
+    }).join('') : `<tr><td colspan="6" class="sup-empty-cell">Nenhum custo para esta máquina.</td></tr>`;
+
+    const res = CpxReports.computeResult({ revenue: 0, cycles: 0, costs, annualAdjustmentPct: this.costConfig?.settings?.annualAdjustmentPct });
+    summary.innerHTML = `Custo fixo mensal cobrado desta máquina: <b>${fmtBRL(res.fixed)}</b>`;
+  }
+
+  setupCosts() {
+    const page = document.getElementById('page-custos');
+    if (!page) return;
+
+    document.getElementById('btn-cost-new-general').addEventListener('click', () => this.openCostModal({ scope: 'ALL' }));
+    document.getElementById('btn-cost-new-machine').addEventListener('click', () => this.openCostModal({ scope: this.costMachine }));
+    document.getElementById('btn-costs-report').addEventListener('click', () => this.openReportModal());
+    document.getElementById('costs-machine-select').addEventListener('change', (e) => { this.costMachine = e.target.value; this.renderMachineCosts(); });
+
+    page.addEventListener('click', async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const items = this.costConfig?.items || [];
+      if (b.dataset.costEdit) {
+        const item = items.find(c => c.id === b.dataset.costEdit);
+        if (item) this.openCostModal({ item });
+      } else if (b.dataset.costOverride) {
+        const base = items.find(c => c.id === b.dataset.costOverride);
+        if (base) this.openCostModal({ scope: this.costMachine, replaces: base });
+      } else if (b.dataset.costDelete) {
+        const item = items.find(c => c.id === b.dataset.costDelete);
+        if (!item) return;
+        const extra = item.scope === 'ALL' && items.some(c => c.replaces === item.id) ? '\n\nOs ajustes das máquinas sobre este custo também serão removidos.' : '';
+        const question = item.replaces ? `Voltar "${item.name}" ao valor geral nesta máquina?` : `Remover o custo "${item.name}"?${extra}`;
+        if (confirm(question)) this.costRequest('DELETE', `/${encodeURIComponent(item.id)}`);
+      } else if (b.dataset.costMachine) {
+        this.costMachine = b.dataset.costMachine;
+        document.getElementById('costs-machine-select').value = this.costMachine;
+        this.renderMachineCosts();
+        document.getElementById('costs-machine-tbody').closest('.table-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+
+    document.getElementById('form-cost-settings').addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.costRequest('PUT', '/settings', { annualAdjustmentPct: parseBRNumber(document.getElementById('cost-annual-adj').value) || 0 });
+    });
+
+    // Modal de custo
+    const kindSeg = document.getElementById('cost-kind');
+    const setKind = (kind) => {
+      kindSeg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+      this.costKind = kind;
+      document.getElementById('cost-value-label').textContent = kind === 'PERCENT' ? 'Percentual (%) *' : 'Valor mensal (R$) *';
+      document.getElementById('cost-value').placeholder = kind === 'PERCENT' ? 'Ex.: 5,5' : 'Ex.: 400,00';
+      document.getElementById('cost-kind-hint').textContent = kind === 'PERCENT'
+        ? 'Calculado sobre o resultado depois dos custos fixos, só quando ele é positivo (ex.: marketing, manutenção).'
+        : 'Valor cobrado por mês de cada máquina (ex.: aluguel, energia, internet).';
+    };
+    kindSeg.addEventListener('click', (e) => { const b = e.target.closest('[data-kind]'); if (b) setKind(b.dataset.kind); });
+    this._setCostKind = setKind;
+
+    document.getElementById('form-cost').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('cost-error');
+      const body = {
+        name: document.getElementById('cost-name').value.trim(),
+        kind: this.costKind,
+        value: parseBRNumber(document.getElementById('cost-value').value),
+        exempt: document.getElementById('cost-exempt').checked
+      };
+      if (!body.name || body.value === '') { err.textContent = 'Preencha o nome e o valor.'; err.style.display = 'block'; return; }
+      const ctx = this.costModalCtx || {};
+      const ok = ctx.item
+        ? await this.costRequest('PUT', `/${encodeURIComponent(ctx.item.id)}`, body, err)
+        : await this.costRequest('POST', '', { ...body, scope: ctx.scope, replaces: ctx.replaces?.id || null }, err);
+      if (ok) this.closeModal('cost-modal');
+    });
+  }
+
+  openCostModal({ item = null, scope = 'ALL', replaces = null } = {}) {
+    if (!this.isAdminUser()) return;
+    this.costModalCtx = { item, scope: item ? item.scope : scope, replaces };
+    const effScope = item ? item.scope : scope;
+    const machine = effScope !== 'ALL' ? (this.stations || []).find(s => s.devno === effScope) : null;
+    const base = replaces || (item?.replaces ? (this.costConfig?.items || []).find(c => c.id === item.replaces) : null);
+    const src = item || replaces;
+
+    document.getElementById('cost-modal-title').textContent = item ? 'Editar custo' : (replaces ? 'Ajustar custo nesta máquina' : 'Novo custo');
+    document.getElementById('cost-modal-scope').textContent = effScope === 'ALL'
+      ? 'Custo geral: vale para todas as máquinas que não tiverem ajuste.'
+      : (base ? `Vale só para ${machine?.nome || effScope}, no lugar do custo geral "${base.name}" (${this.costValueLabel(base)}${base.exempt ? ', isento' : ''}).`
+              : `Custo a mais, só para ${machine?.nome || effScope}.`);
+    document.getElementById('cost-name').value = src?.name || '';
+    document.getElementById('cost-value').value = src ? String(src.value).replace('.', ',') : '';
+    document.getElementById('cost-exempt').checked = !!src?.exempt;
+    document.getElementById('cost-error').style.display = 'none';
+    this._setCostKind(src?.kind || 'FIXED');
+    this.openModal('cost-modal');
+    setTimeout(() => document.getElementById(src ? 'cost-value' : 'cost-name').focus(), 50);
+  }
+
+  async costRequest(method, url, body, errBox) {
+    if (errBox) errBox.style.display = 'none';
+    try {
+      const res = await fetch(`/api/v1/admin/costs${url}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+        body: body ? JSON.stringify(body) : undefined
+      }).then(r => r.json());
+      if (!res.success) {
+        if (errBox) { errBox.textContent = res.message || 'Não foi possível salvar.'; errBox.style.display = 'block'; }
+        else this.showToast(res.message || 'Não foi possível concluir.', 'err');
+        return false;
+      }
+      this.showToast(res.message || 'Pronto.');
+      await this.loadCosts();
+      return true;
+    } catch (_) {
+      if (errBox) { errBox.textContent = 'Falha na comunicação com o servidor.'; errBox.style.display = 'block'; }
+      else this.showToast('Falha na comunicação com o servidor.', 'err');
+      return false;
+    }
+  }
+
+  // --- RELATÓRIOS (geral, por dono, por máquina) ---
+  reportStationsForOwner(ownerId) {
+    const user = (this.state.users || []).find(u => u.id === ownerId);
+    const names = [user?.responsible_name, user?.username].filter(Boolean);
+    return (this.stations || []).filter(s => s.raw?.owner_id === ownerId || names.includes(s.raw?.owner) || names.includes(s.dono));
+  }
+
+  reportRange() {
+    const from = parseISODateLocal(document.getElementById('report-from').value);
+    const to = parseISODateLocal(document.getElementById('report-to').value);
+    if (!from || !to) return null;
+    const [a, b] = from <= to ? [from, to] : [to, from];
+    return { start: a, end: new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1) };
+  }
+
+  // Máquinas candidatas do relatório atual + movimento de cada uma no período
+  reportCandidates() {
+    const type = this.reportType;
+    let list = [];
+    if (type === 'geral') list = (this.stations || []).filter(s => this.matchesOwnershipFilter(s.raw?.owner_id || s.dono));
+    else if (type === 'dono') list = this.reportStationsForOwner(document.getElementById('report-owner').value);
+    const range = this.reportRange();
+    const stats = {};
+    list.forEach(s => { stats[s.devno] = { cycles: 0, revenue: 0 }; });
+    if (range) {
+      for (const t of this.transactions || []) {
+        if ((t.status && t.status !== 'APPROVED') || !stats[t.devno]) continue;
+        const d = new Date(t.timestamp);
+        if (d >= range.start && d < range.end) { stats[t.devno].cycles += 1; stats[t.devno].revenue += Number(t.amount) || 0; }
+      }
+    }
+    return [...list].sort((a, b) => stats[b.devno].revenue - stats[a.devno].revenue || String(a.nome).localeCompare(String(b.nome), 'pt-BR'))
+      .map(s => ({ station: s, ...stats[s.devno] }));
+  }
+
+  renderReportMachines(selectMode) {
+    const wrap = document.getElementById('report-machines');
+    const prev = new Set([...wrap.querySelectorAll('input:checked')].map(i => i.value));
+    const cands = this.reportCandidates();
+    wrap.innerHTML = cands.length ? cands.map(c => {
+      const checked = selectMode === 'all' ? true : selectMode === 'none' ? false : selectMode === 'active' ? c.cycles > 0 : prev.has(c.station.devno);
+      return `<label class="om-check report-machine">
+        <input type="checkbox" value="${escHtml(c.station.devno)}" ${checked ? 'checked' : ''}>
+        <span class="report-machine-name">${escHtml(c.station.nome)}<small>${escHtml(c.station.local)}</small></span>
+        <span class="report-machine-stats">${c.cycles} ciclo${c.cycles === 1 ? '' : 's'} · ${fmtBRL(c.revenue)}</span>
+      </label>`;
+    }).join('') : `<div class="sup-empty">Nenhuma máquina para este filtro.</div>`;
+    this.updateReportPreview();
+  }
+
+  updateReportPreview() {
+    const type = this.reportType;
+    const checked = [...document.querySelectorAll('#report-machines input:checked')];
+    const total = document.querySelectorAll('#report-machines input').length;
+    document.getElementById('report-machines-count').textContent = type === 'maquina' ? '' : `${checked.length} de ${total}`;
+    const range = this.reportRange();
+    const preview = document.getElementById('report-preview');
+    if (!range) { preview.textContent = ''; return; }
+    const days = Math.round((range.end - range.start) / 86400000);
+    const n = type === 'maquina' ? 1 : checked.length;
+    const pages = type === 'maquina' ? 1 : 1 + (document.getElementById('report-machine-pages').checked ? n : 0);
+    preview.textContent = `${days} dia${days === 1 ? '' : 's'} · ${n} máquina${n === 1 ? '' : 's'} · ${pages} página${pages === 1 ? '' : 's'}`;
+  }
+
+  setReportPreset(preset) {
+    const now = new Date();
+    let start, end;
+    if (preset === 'this-month') { start = new Date(now.getFullYear(), now.getMonth(), 1); end = now; }
+    else if (preset === 'last-month') { start = new Date(now.getFullYear(), now.getMonth() - 1, 1); end = new Date(now.getFullYear(), now.getMonth(), 0); }
+    else {
+      const r = this.getDashboardDateRange();
+      start = r.start;
+      end = new Date(Math.min(r.end.getTime() - 1, now.getTime()));
+    }
+    document.getElementById('report-from').value = toISODateLocal(start);
+    document.getElementById('report-to').value = toISODateLocal(end);
+    this.renderReportMachines('active');
+  }
+
+  setupReports() {
+    const modal = document.getElementById('report-modal');
+    if (!modal) return;
+    document.getElementById('btn-open-report').addEventListener('click', () => this.openReportModal());
+
+    const typeSeg = document.getElementById('report-type');
+    typeSeg.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-type]');
+      if (!b) return;
+      typeSeg.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+      this.reportType = b.dataset.type;
+      document.getElementById('report-owner-wrap').hidden = this.reportType !== 'dono';
+      document.getElementById('report-machine-wrap').hidden = this.reportType !== 'maquina';
+      document.getElementById('report-machines-wrap').hidden = this.reportType === 'maquina';
+      this.renderReportMachines('active');
+    });
+    document.getElementById('report-owner').addEventListener('change', () => this.renderReportMachines('active'));
+    ['report-from', 'report-to'].forEach(id => document.getElementById(id).addEventListener('change', () => this.renderReportMachines('active')));
+    document.getElementById('report-machines').addEventListener('change', () => this.updateReportPreview());
+    document.getElementById('report-machine-pages').addEventListener('change', () => this.updateReportPreview());
+    modal.addEventListener('click', (e) => {
+      const preset = e.target.closest('[data-report-preset]');
+      if (preset) this.setReportPreset(preset.dataset.reportPreset);
+      const sel = e.target.closest('[data-report-select]');
+      if (sel) this.renderReportMachines(sel.dataset.reportSelect);
+    });
+
+    document.getElementById('form-report').addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.generateReport();
+    });
+  }
+
+  async openReportModal() {
+    if (!this.isAdminUser()) return;
+    if (!this.costConfig && !(await this.loadCosts())) return;
+    const owners = (this.state.users || []).filter(u => u.role === 'OWNER');
+    document.getElementById('report-owner').innerHTML = owners.length
+      ? owners.map(u => `<option value="${escHtml(u.id)}">${escHtml(u.responsible_name || u.company_name || u.username)}</option>`).join('')
+      : '<option value="">Nenhum dono cadastrado</option>';
+    const stations = [...(this.stations || [])].sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    document.getElementById('report-machine').innerHTML = stations.map(s => `<option value="${escHtml(s.devno)}">${escHtml(s.nome)} — ${escHtml(s.local)}</option>`).join('');
+    if (this.selectedMachine && this.selectedMachine !== 'all') document.getElementById('report-machine').value = this.selectedMachine;
+    if (this.selectedOwner && this.selectedOwner !== 'all') document.getElementById('report-owner').value = this.selectedOwner;
+    document.getElementById('report-error').style.display = 'none';
+    if (!this.reportType) this.reportType = 'geral';
+    document.getElementById('report-machines').innerHTML = '';
+    this.setReportPreset('dashboard');
+    this.openModal('report-modal');
+  }
+
+  generateReport() {
+    if (!this.isAdminUser()) return;
+    const err = document.getElementById('report-error');
+    err.style.display = 'none';
+    const fail = (msg) => { err.textContent = msg; err.style.display = 'block'; };
+    const range = this.reportRange();
+    if (!range) return fail('Escolha o período do relatório.');
+
+    const type = this.reportType;
+    let stations, title;
+    if (type === 'maquina') {
+      const s = (this.stations || []).find(x => x.devno === document.getElementById('report-machine').value);
+      if (!s) return fail('Escolha a máquina.');
+      stations = [s];
+      title = s.nome;
+    } else {
+      const chosen = new Set([...document.querySelectorAll('#report-machines input:checked')].map(i => i.value));
+      stations = (this.stations || []).filter(s => chosen.has(s.devno));
+      if (!stations.length) return fail('Marque pelo menos uma máquina.');
+      if (type === 'dono') {
+        const sel = document.getElementById('report-owner');
+        title = sel.options[sel.selectedIndex]?.text || 'Dono';
+      } else {
+        title = 'Consolidado da rede';
+      }
+    }
+
+    const report = CpxReports.buildReport({
+      type,
+      title,
+      machines: stations.map(s => this.reportMachineInfo(s)),
+      transactions: this.transactions || [],
+      start: range.start,
+      end: range.end,
+      costItems: this.costConfig?.items || [],
+      annualAdjustmentPct: this.costConfig?.settings?.annualAdjustmentPct || 0,
+      costMode: document.getElementById('report-cost-mode').value,
+      note: document.getElementById('report-note').value.trim()
+    });
+    const html = CpxReports.renderReportHTML(report, { includeMachinePages: document.getElementById('report-machine-pages').checked });
+
+    const w = window.open('', '_blank');
+    if (!w) return fail('O navegador bloqueou a nova janela. Permita pop-ups para este site e tente de novo.');
+    w.document.write(html);
+    w.document.close();
+    this.closeModal('report-modal');
+  }
+
   // --- CONTROLE DE INSUMOS POR MÁQUINA ---
   async loadSupplies() {
     try {
@@ -4080,7 +4514,7 @@ class CapaxeroDashboard {
         <tr>
           <td style="font-weight:600;">${escHtml(c.name)}</td>
           <td class="muted">${c.packageSize ? `${fmtNum(c.packageSize, 3)} ${escHtml(c.unit)}` : escHtml(c.unit)}</td>
-          <td class="revenue-only">${c.price != null ? fmtBRL(c.price) : '—'}</td>
+          <td class="revenue-only">${c.price != null ? fmtBRL(c.price) : (c.editable ? `<button class="btn btn-yellow-outline om-btn-sm" data-sup-edit="${c.id}">Definir preço</button>` : '—')}</td>
           <td class="muted">${avgWashes ? `~${fmtNum(avgWashes, 0)} lavagens` : '—'}</td>
           <td class="revenue-only">${avgCost ? fmtBRL(avgCost) : '—'}</td>
           <td><span class="om-chip" data-tone="${c.ownerId ? 'blue' : 'neutral'}">${c.ownerId ? 'Suas máquinas' : 'Rede toda'}</span></td>

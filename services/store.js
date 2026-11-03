@@ -100,6 +100,12 @@ class StoreFacade {
   addMaintenanceComment(alertId, data) { return this.db.addMaintenanceComment(alertId, data); }
   saveMaintenanceReport(alertId, report, author) { return this.db.saveMaintenanceReport(alertId, report, author); }
   getSuppliesOverview(user) { return this.db.getSuppliesOverview(user); }
+  getCostConfig() { return this.db.getCostConfig(); }
+  getCostItem(id) { return this.db.getCostItem(id); }
+  createCostItem(data) { return this.db.createCostItem(data); }
+  updateCostItem(id, data) { return this.db.updateCostItem(id, data); }
+  deleteCostItem(id) { return this.db.deleteCostItem(id); }
+  updateCostSettings(data) { return this.db.updateCostSettings(data); }
   getSupply(id) { return this.db.getSupply(id); }
   canEditSupply(user, supply) { return this.db.canEditSupply(user, supply); }
   createSupply(data, user) { return this.db.createSupply(data, user); }

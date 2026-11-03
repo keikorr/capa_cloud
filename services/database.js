@@ -99,6 +99,8 @@ class RelationalDatabase {
     this.ensureTables();
     this.seedDefaultUsers();
     this.seedDefaultCoupons();
+    this.seedDefaultSupplies();
+    this.seedDefaultCosts();
     this.save();
   }
 
@@ -113,6 +115,8 @@ class RelationalDatabase {
     if (!Array.isArray(this.tables.weeklyRoute)) this.tables.weeklyRoute = [];
     if (!Array.isArray(this.tables.supplies)) this.tables.supplies = [];
     if (!Array.isArray(this.tables.supplyInstalls)) this.tables.supplyInstalls = [];
+    if (!Array.isArray(this.tables.costItems)) this.tables.costItems = [];
+    if (!this.tables.costSettings || typeof this.tables.costSettings !== 'object') this.tables.costSettings = { annualAdjustmentPct: 0 };
 
     // Migração: cupons criados antes do controle por CPF
     for (const cp of this.tables.coupons) {
@@ -185,6 +189,40 @@ class RelationalDatabase {
     for (const cp of defaultCoupons) {
       if (!this.tables.coupons.find(c => c.code === cp.code)) {
         this.tables.coupons.push({ ...cp, createdAt: new Date().toISOString() });
+      }
+    }
+  }
+
+  // Insumos usados pelas máquinas Capaxero. Criados uma única vez (ids fixos): se o admin
+  // editar o preço ou remover um deles do catálogo, a escolha dele é respeitada.
+  seedDefaultSupplies() {
+    const defaults = [
+      { id: 'SUP-SANITIZANTE', name: 'Sanitizante', unit: 'L', packageSize: 5 },
+      { id: 'SUP-FINALIZADOR', name: 'Finalizador', unit: 'L', packageSize: 1 }
+    ];
+    const now = new Date().toISOString();
+    for (const sup of defaults) {
+      if (!this.tables.supplies.find(s => s.id === sup.id)) {
+        this.tables.supplies.push({ ...sup, price: null, ownerId: null, active: true, createdAt: now, updatedAt: now });
+      }
+    }
+  }
+
+  // Custos operacionais usados nos relatórios mensais (valores do método atual da rede).
+  // Criados uma única vez com ids fixos; depois disso o admin manda no cadastro.
+  seedDefaultCosts() {
+    const defaults = [
+      { id: 'CST-ENERGIA', name: 'Energia', kind: 'FIXED', value: 200, exempt: true },
+      { id: 'CST-INTERNET', name: 'Internet', kind: 'FIXED', value: 100, exempt: true },
+      { id: 'CST-SOFTWARE', name: 'Gestão de software', kind: 'FIXED', value: 120, exempt: false },
+      { id: 'CST-ALUGUEL', name: 'Aluguel', kind: 'FIXED', value: 400, exempt: false },
+      { id: 'CST-MARKETING', name: 'Marketing', kind: 'PERCENT', value: 5.5, exempt: true },
+      { id: 'CST-MANUTENCAO', name: 'Manutenção preventiva', kind: 'PERCENT', value: 10, exempt: true }
+    ];
+    const now = new Date().toISOString();
+    for (const item of defaults) {
+      if (!this.tables.costItems.find(c => c.id === item.id)) {
+        this.tables.costItems.push({ ...item, scope: 'ALL', replaces: null, createdAt: now, updatedAt: now });
       }
     }
   }
@@ -1652,6 +1690,52 @@ class RelationalDatabase {
       machines,
       history
     };
+  }
+
+  // ==========================================
+  // CUSTOS OPERACIONAIS (RELATÓRIOS)
+  // ==========================================
+  // Item com scope 'ALL' vale para todas as máquinas. Item com scope = devno vale só para
+  // aquela máquina: com `replaces` ele substitui um item geral (ex.: aluguel diferente ou
+  // isento ali); sem `replaces` é um custo a mais só dela.
+
+  getCostConfig() {
+    return { items: this.tables.costItems, settings: this.tables.costSettings };
+  }
+
+  getCostItem(id) {
+    return this.tables.costItems.find(c => c.id === id) || null;
+  }
+
+  createCostItem(data) {
+    const now = new Date().toISOString();
+    const item = { id: ids.prefixedId('CST'), ...data, createdAt: now, updatedAt: now };
+    this.tables.costItems.push(item);
+    this.save();
+    return item;
+  }
+
+  updateCostItem(id, data) {
+    const item = this.getCostItem(id);
+    if (!item) return null;
+    Object.assign(item, data, { updatedAt: new Date().toISOString() });
+    this.save();
+    return item;
+  }
+
+  // Apagar um item geral também apaga os ajustes que as máquinas tinham sobre ele
+  deleteCostItem(id) {
+    const before = this.tables.costItems.length;
+    this.tables.costItems = this.tables.costItems.filter(c => c.id !== id && c.replaces !== id);
+    if (this.tables.costItems.length === before) return false;
+    this.save();
+    return true;
+  }
+
+  updateCostSettings(data) {
+    this.tables.costSettings = { ...this.tables.costSettings, ...data, updatedAt: new Date().toISOString() };
+    this.save();
+    return this.tables.costSettings;
   }
 
   // ==========================================

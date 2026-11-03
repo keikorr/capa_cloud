@@ -1622,6 +1622,105 @@ router.post('/admin/supplies/installs/:id/remove', (req, res) => {
   return res.json({ success: true, message: 'Insumo retirado da máquina.', data: store.removeSupplyInstall(inst.id, user) });
 });
 
+// ------------------------------------------------------------
+// Custos operacionais (base dos relatórios) — exclusivo do admin
+// ------------------------------------------------------------
+function requireAdmin(req, res) {
+  const user = extractUser(req);
+  if (!user) {
+    res.status(401).json({ success: false, message: 'Autenticação necessária.' });
+    return null;
+  }
+  if (user.role !== 'CRPADMIN') {
+    res.status(403).json({ success: false, message: 'Somente o admin gerencia custos e relatórios.' });
+    return null;
+  }
+  return user;
+}
+
+function parseCostItem(body = {}, existing = null) {
+  const name = cleanText(body.name, 60);
+  const kind = body.kind === 'PERCENT' ? 'PERCENT' : (body.kind === 'FIXED' ? 'FIXED' : '');
+  const value = parseMoney(body.value);
+  if (!name) return { error: 'Informe o nome do custo.' };
+  if (!kind) return { error: 'Escolha se o custo é um valor mensal ou um percentual.' };
+  if (value == null || Number.isNaN(value)) return { error: 'Informe um valor válido.' };
+  if (kind === 'PERCENT' && value > 100) return { error: 'O percentual não pode passar de 100%.' };
+
+  const data = { name, kind, value, exempt: body.exempt === true };
+  if (!existing) {
+    const scope = body.scope === 'ALL' || !body.scope ? 'ALL' : String(body.scope);
+    if (scope !== 'ALL' && !store.getTotem(scope)) return { error: 'Máquina não encontrada.' };
+    let replaces = null;
+    if (scope !== 'ALL' && body.replaces) {
+      const base = store.getCostItem(body.replaces);
+      if (!base || base.scope !== 'ALL') return { error: 'Custo geral a ajustar não encontrado.' };
+      const already = store.getCostConfig().items.some(c => c.scope === scope && c.replaces === base.id);
+      if (already) return { error: 'Esta máquina já tem um ajuste para esse custo.' };
+      replaces = base.id;
+    }
+    Object.assign(data, { scope, replaces });
+  }
+  return { data };
+}
+
+/**
+ * GET /api/v1/admin/costs
+ * Itens de custo (gerais e por máquina) e configurações (reajuste anual)
+ */
+router.get('/admin/costs', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  return res.json({ success: true, data: store.getCostConfig() });
+});
+
+/**
+ * POST /api/v1/admin/costs
+ * Cria custo geral (scope ALL), ajuste de um custo geral numa máquina (replaces) ou custo só da máquina
+ */
+router.post('/admin/costs', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const { data, error } = parseCostItem(req.body);
+  if (error) return res.status(400).json({ success: false, message: error });
+  return res.json({ success: true, message: 'Custo cadastrado.', data: store.createCostItem(data) });
+});
+
+/**
+ * PUT /api/v1/admin/costs/settings
+ * Reajuste anual aplicado aos custos fixos
+ */
+router.put('/admin/costs/settings', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const pct = Number(String(req.body?.annualAdjustmentPct ?? '').replace(',', '.'));
+  if (!Number.isFinite(pct) || pct < -100 || pct > 100) {
+    return res.status(400).json({ success: false, message: 'Reajuste inválido.' });
+  }
+  return res.json({ success: true, message: 'Reajuste salvo.', data: store.updateCostSettings({ annualAdjustmentPct: Math.round(pct * 100) / 100 }) });
+});
+
+/**
+ * PUT /api/v1/admin/costs/:id
+ */
+router.put('/admin/costs/:id', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const item = store.getCostItem(req.params.id);
+  if (!item) return res.status(404).json({ success: false, message: 'Custo não encontrado.' });
+  const { data, error } = parseCostItem(req.body, item);
+  if (error) return res.status(400).json({ success: false, message: error });
+  return res.json({ success: true, message: 'Custo atualizado.', data: store.updateCostItem(item.id, data) });
+});
+
+/**
+ * DELETE /api/v1/admin/costs/:id
+ * Remove o custo; num item geral, remove também os ajustes das máquinas sobre ele
+ */
+router.delete('/admin/costs/:id', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  if (!store.deleteCostItem(req.params.id)) {
+    return res.status(404).json({ success: false, message: 'Custo não encontrado.' });
+  }
+  return res.json({ success: true, message: 'Custo removido.' });
+});
+
 /**
  * GET /api/v1/admin/alerts
  * Lista de alertas técnicos
