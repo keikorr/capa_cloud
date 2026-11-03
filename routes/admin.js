@@ -1357,12 +1357,16 @@ router.post('/admin/maintenance', (req, res) => {
     return res.status(404).json({ success: false, message: 'Totem não encontrado.' });
   }
 
+  // Toda OM nasce com o link para o técnico responder (devolvido só a quem abriu a OM)
+  const author = extractUser(req);
+  const techLinkToken = store.getOmLinkToken(result.alert.id, author?.responsible_name || author?.username || 'Admin');
+
   wsManager.broadcastDashboardUpdate();
 
   return res.json({
     success: true,
     message: 'Ordem de manutenção aberta com sucesso.',
-    data: result.alert
+    data: { ...result.alert, techLinkToken }
   });
 });
 
@@ -1485,6 +1489,94 @@ router.put('/admin/maintenance/:id/report', (req, res) => {
     success: true,
     message: closeOrder ? 'Relatório salvo e OM encerrada.' : 'Relatório de atendimento salvo.',
     data: saved
+  });
+});
+
+// ------------------------------------------------------------
+// Link do técnico por OM
+// ------------------------------------------------------------
+function requireVisibleOM(req, res) {
+  const user = requirePermission(req, res, 'couponsMaintenance');
+  if (!user) return null;
+  const om = store.getAlerts(false, user).find(a => a.id === req.params.id);
+  if (!om || om.type !== 'MAINTENANCE') {
+    res.status(404).json({ success: false, message: 'Ordem de manutenção não encontrada.' });
+    return null;
+  }
+  return { user, om };
+}
+
+/**
+ * GET /api/v1/admin/maintenance/:id/link
+ * Link (token) para o técnico abrir e responder a OM sem login; cria se ainda não houver
+ */
+router.get('/admin/maintenance/:id/link', (req, res) => {
+  const ctx = requireVisibleOM(req, res);
+  if (!ctx) return;
+  const token = store.getOmLinkToken(ctx.om.id, ctx.user.responsible_name || ctx.user.username || 'Admin');
+  return res.json({ success: true, data: { token } });
+});
+
+/**
+ * POST /api/v1/admin/maintenance/:id/link/regenerate
+ * Troca o link: o anterior para de funcionar na hora
+ */
+router.post('/admin/maintenance/:id/link/regenerate', (req, res) => {
+  const ctx = requireVisibleOM(req, res);
+  if (!ctx) return;
+  const token = store.regenerateOmLinkToken(ctx.om.id, ctx.user.responsible_name || ctx.user.username || 'Admin');
+  return res.json({ success: true, message: 'Novo link gerado. O anterior não funciona mais.', data: { token } });
+});
+
+// Dados da OM que o técnico pode ver pelo link: sem dono, faturamento ou outras máquinas
+function publicOMPayload(om) {
+  const totem = store.getTotem(om.devno);
+  const depot = totem?.depotno ? (store.getDepotsList() || []).find(d => d.depotno === totem.depotno) : null;
+  return {
+    code: String(om.id).split('-').pop(),
+    machine: om.totemName || totem?.name || om.devno,
+    local: depot ? [depot.name, depot.address].filter(Boolean).join(' · ') : (totem?.location || ''),
+    issueType: om.issueType || 'Outro',
+    priority: om.priority || om.severity || 'Média',
+    message: om.message || '',
+    openedAt: om.timestamp || null,
+    resolved: !!om.resolved,
+    resolvedAt: om.resolvedAt || null,
+    report: om.report || null
+  };
+}
+
+/**
+ * GET /api/v1/tecnico/om/:token
+ * Página pública do técnico: carrega a OM pelo link
+ */
+router.get('/tecnico/om/:token', (req, res) => {
+  const om = store.getAlertByOmLinkToken(req.params.token);
+  if (!om) return res.status(404).json({ success: false, message: 'Link inválido ou substituído por um novo. Peça o link atualizado.' });
+  return res.json({ success: true, data: publicOMPayload(om) });
+});
+
+/**
+ * PUT /api/v1/tecnico/om/:token/report
+ * O técnico envia o relatório de atendimento pelo link (sem login)
+ */
+router.put('/tecnico/om/:token/report', (req, res) => {
+  const om = store.getAlertByOmLinkToken(req.params.token);
+  if (!om) return res.status(404).json({ success: false, message: 'Link inválido ou substituído por um novo. Peça o link atualizado.' });
+  if (om.resolved) return res.status(409).json({ success: false, message: 'Esta OM já foi encerrada. O relatório não pode mais ser alterado.' });
+
+  const { report, errors } = parseOMReport(req.body);
+  if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
+
+  store.saveMaintenanceReport(om.id, report, `${report.technician} (link do técnico)`);
+  const closeOrder = req.body.closeOrder === true && report.outcome === 'RESOLVIDO';
+  if (closeOrder) store.resolveAlert(om.id);
+  wsManager.broadcastDashboardUpdate();
+
+  return res.json({
+    success: true,
+    message: closeOrder ? 'Relatório enviado e OM encerrada. Obrigado!' : 'Relatório enviado. Obrigado!',
+    data: publicOMPayload(om)
   });
 });
 

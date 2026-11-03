@@ -1351,6 +1351,7 @@ class CapaxeroDashboard {
             formCreateOM.reset();
             this.showToast('Ordem de manutenção aberta com sucesso.', 'warn');
             await this.fetchBackendData();
+            if (res.data?.techLinkToken) this.openOMLinkModal(res.data.id, res.data.techLinkToken);
           } else {
             this.showToast(res.message || 'Erro ao abrir a ordem de manutenção.', 'err');
           }
@@ -1576,6 +1577,12 @@ class CapaxeroDashboard {
           return;
         }
 
+        const linkBtn = e.target.closest('[data-link-id]');
+        if (linkBtn) {
+          this.openOMLinkModal(linkBtn.dataset.linkId);
+          return;
+        }
+
         const reportBtn = e.target.closest('[data-report-id]');
         if (reportBtn) {
           this.openOMReportModal(reportBtn.dataset.reportId);
@@ -1607,6 +1614,9 @@ class CapaxeroDashboard {
     }
 
     this.setupOMReportForm();
+    const exportBtn = document.getElementById('station-history-export');
+    if (exportBtn) exportBtn.addEventListener('click', () => this.exportStationHistory());
+    this.setupOMLink();
     this.setupSupplies();
     this.setupCosts();
     this.setupReports();
@@ -2371,7 +2381,7 @@ class CapaxeroDashboard {
         fetch('/api/v1/admin/users', { headers }).then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/v1/admin/alerts', { headers }).then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/v1/admin/dashboard-history', { headers }).then(r => r.json()).catch(() => ({ success: false })),
-        fetch('/api/v1/coupons').then(r => r.json()).catch(() => ({ success: false })),
+        fetch('/api/v1/coupons', { headers }).then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/v1/admin/stats', { headers }).then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/v1/admin/history-summary', { headers }).then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/v1/admin/maintenance/weekly-route', { headers }).then(r => r.json()).catch(() => ({ success: false }))
@@ -3705,6 +3715,7 @@ class CapaxeroDashboard {
           <td><span class="status-chip ${o.resolved ? 'inactive' : 'active'}">${o.resolved ? 'Resolvida' : 'Aberta'}</span></td>
           <td style="text-align:right; white-space:nowrap;">
             <button class="btn ${o.report ? 'btn-outline' : 'btn-primary'}" style="padding:6px 12px; font-size:11.5px; margin-right:6px;" data-report-id="${o.id}">${o.report ? 'Relatório' : 'Atendimento'}</button>
+            <button class="btn btn-outline" style="padding:6px 12px; font-size:11.5px; margin-right:6px;" data-link-id="${o.id}" title="Link para o técnico responder">Link</button>
             <button class="btn btn-outline" style="padding:6px 12px; font-size:11.5px;" data-comments-id="${o.id}">Comentários${o.comments?.length ? ` (${o.comments.length})` : ''}</button>
             ${o.resolved ? '' : `<button class="btn btn-blue" style="padding:6px 12px; font-size:11.5px; margin-left:6px;" data-resolve-id="${o.id}">Resolver</button>`}
           </td>
@@ -3759,6 +3770,205 @@ class CapaxeroDashboard {
         </div>
       `;
     }).join('');
+  }
+
+  // --- Exportar histórico de vendas da máquina (Excel) ---
+  // SheetJS só é baixado quando alguém exporta; sem ele, gera CSV no formato do Excel brasileiro.
+  loadSheetJS() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (!this._sheetJSPromise) {
+      this._sheetJSPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+        s.onload = () => (window.XLSX ? resolve(window.XLSX) : reject(new Error('XLSX indisponível')));
+        s.onerror = () => { this._sheetJSPromise = null; reject(new Error('Falha ao baixar o gerador de planilha')); };
+        document.head.appendChild(s);
+      });
+    }
+    return this._sheetJSPromise;
+  }
+
+  // Todas as vendas da máquina (todas as páginas da API; sem API, o que está carregado no painel)
+  async fetchAllStationSales(devno) {
+    const rows = [];
+    let summary = null, coupons = [], total = Infinity;
+    try {
+      for (let offset = 0, guard = 0; offset < total && guard < 250; guard++) {
+        const res = await fetch(`/api/v1/admin/totems/${encodeURIComponent(devno)}/history?limit=200&offset=${offset}`, {
+          headers: { 'Authorization': `Bearer ${this.token}` }
+        }).then(r => r.json());
+        if (!res.success || !res.data) throw new Error(res.message || 'Histórico indisponível');
+        const data = res.data;
+        if (offset === 0) { summary = data.summary || null; coupons = data.coupons?.rows || []; }
+        total = Number(data.page?.total ?? 0);
+        const page = data.transactions || [];
+        rows.push(...page);
+        if (!page.length) break;
+        offset += page.length;
+      }
+      return { rows, summary, coupons, source: 'api' };
+    } catch (_) {
+      const local = (this.transactions || [])
+        .filter(t => (t.devno === devno || t.totemId === devno) && !(t.status && t.status !== 'APPROVED'))
+        .map(t => ({ occurredAt: t.timestamp, modeLabel: t.mode, paymentMethod: t.paymentMethod, cardBrand: t.cardBrand, amountCents: Math.round(Number(t.amount || 0) * 100), orderId: t.orderId }));
+      return { rows: local, summary: null, coupons: [], source: 'local' };
+    }
+  }
+
+  async exportStationHistory() {
+    const devno = this.selectedStationId;
+    if (!devno) return;
+    const btn = document.getElementById('station-history-export');
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Preparando planilha…';
+    try {
+      const station = this.stations.find(s => s.devno === devno);
+      const name = station?.nome || devno;
+      const { rows, summary, coupons } = await this.fetchAllStationSales(devno);
+      if (!rows.length) { this.showToast('Esta máquina ainda não tem vendas para exportar.', 'warn'); return; }
+
+      const sorted = [...rows].sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+      const totalCents = sorted.reduce((a, t) => a + (Number(t.amountCents) || 0), 0);
+      const stamp = toISODateLocal(new Date());
+      const fileBase = `vendas-${String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || devno}-${stamp}`;
+      const sales = sorted.map(t => ({
+        when: t.occurredAt ? new Date(t.occurredAt) : null,
+        mode: t.modeLabel || t.mode || '',
+        payment: t.paymentMethod || '',
+        brand: t.cardBrand || '',
+        value: (Number(t.amountCents) || 0) / 100,
+        nsu: t.nsu || '', auth: t.authCode || '', order: t.orderId || ''
+      }));
+
+      try {
+        const XLSX = await this.loadSheetJS();
+        // Data como número de série do Excel, com o horário local (sem deslocamento de fuso)
+        const excelDate = (d) => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) - Date.UTC(1899, 11, 30)) / 86400000;
+        const wb = XLSX.utils.book_new();
+
+        const head = ['Data e hora', 'Modalidade', 'Forma de pagamento', 'Bandeira', 'Valor (R$)', 'NSU', 'Autorização', 'Pedido'];
+        const ws = XLSX.utils.aoa_to_sheet([head, ...sales.map(s => [null, s.mode, s.payment, s.brand, s.value, s.nsu, s.auth, s.order])]);
+        sales.forEach((s, i) => {
+          const r = i + 1;
+          ws[XLSX.utils.encode_cell({ r, c: 0 })] = s.when ? { t: 'n', v: excelDate(s.when), z: 'dd/mm/yyyy hh:mm' } : { t: 's', v: '' };
+          ws[XLSX.utils.encode_cell({ r, c: 4 })].z = '"R$" #,##0.00';
+        });
+        ws['!cols'] = [{ wch: 17 }, { wch: 16 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 22 }];
+        ws['!autofilter'] = { ref: `A1:H${sales.length + 1}` };
+        XLSX.utils.book_append_sheet(wb, ws, 'Vendas');
+
+        const first = sales[sales.length - 1]?.when, last = sales[0]?.when;
+        const resumo = XLSX.utils.aoa_to_sheet([
+          ['Máquina', name], ['Código', devno], ['Local', station?.local || ''],
+          ['Exportado em', new Date().toLocaleString('pt-BR')],
+          ['Vendas', sales.length], ['Faturamento (R$)', totalCents / 100], ['Ticket médio (R$)', sales.length ? totalCents / 100 / sales.length : 0],
+          ['Primeira venda', first ? first.toLocaleString('pt-BR') : '—'], ['Última venda', last ? last.toLocaleString('pt-BR') : '—'],
+          ...(summary && Number(summary.txCount) !== sales.length ? [['Observação', `O servidor informa ${summary.txCount} vendas no total.`]] : [])
+        ]);
+        ['B6', 'B7'].forEach(c => { if (resumo[c]) resumo[c].z = '"R$" #,##0.00'; });
+        resumo['!cols'] = [{ wch: 18 }, { wch: 40 }];
+        XLSX.utils.book_append_sheet(wb, resumo, 'Resumo');
+
+        if (coupons.length) {
+          const cp = XLSX.utils.aoa_to_sheet([['Cupom', 'Descrição', 'CPF', 'Data e hora', 'Desconto (R$)'],
+            ...coupons.map(c => [c.couponCode || '', c.couponDescription || '', c.cpfFormatted || '', c.redeemedAt ? new Date(c.redeemedAt).toLocaleString('pt-BR') : '', (Number(c.discountAppliedCents) || 0) / 100])]);
+          coupons.forEach((_, i) => { const cell = cp[XLSX.utils.encode_cell({ r: i + 1, c: 4 })]; if (cell) cell.z = '"R$" #,##0.00'; });
+          cp['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 14 }];
+          XLSX.utils.book_append_sheet(wb, cp, 'Cupons');
+        }
+
+        XLSX.writeFile(wb, `${fileBase}.xlsx`);
+        this.showToast(`Planilha com ${sales.length} venda${sales.length === 1 ? '' : 's'} baixada.`);
+      } catch (_) {
+        // Sem o gerador de .xlsx: CSV que o Excel em português abre direto (";" e vírgula decimal)
+        const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [['Data e hora', 'Modalidade', 'Forma de pagamento', 'Bandeira', 'Valor (R$)', 'NSU', 'Autorização', 'Pedido'].map(cell).join(';'),
+          ...sales.map(s => [s.when ? s.when.toLocaleString('pt-BR') : '', s.mode, s.payment, s.brand, s.value.toFixed(2).replace('.', ','), s.nsu, s.auth, s.order].map(cell).join(';'))];
+        const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${fileBase}.csv`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        this.showToast('Planilha baixada em CSV (abre no Excel).', 'warn');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = label;
+    }
+  }
+
+  // --- Link do técnico (responder a OM sem login) ---
+  omLinkUrl(token) {
+    return `${window.location.origin}/tecnico.html?t=${encodeURIComponent(token)}`;
+  }
+
+  async openOMLinkModal(id, knownToken = null) {
+    const om = (this.oms || []).find(o => o.id === id);
+    let token = knownToken;
+    if (!token) {
+      try {
+        const res = await fetch(`/api/v1/admin/maintenance/${encodeURIComponent(id)}/link`, { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
+        if (!res.success) { this.showToast(res.message || 'Não foi possível gerar o link.', 'err'); return; }
+        token = res.data.token;
+      } catch (_) {
+        this.showToast('Falha na comunicação com o servidor.', 'err');
+        return;
+      }
+    }
+    this.activeOMLinkId = id;
+    const station = this.stations.find(s => s.devno === om?.devno);
+    document.getElementById('om-link-subtitle').textContent = om
+      ? `OM ${String(om.id).split('-').pop()} · ${om.totemName || station?.nome || om.devno} — ${station?.local || 'Local não informado'}`
+      : 'Ordem de manutenção';
+    this.setOMLinkUrl(token, om, station);
+    this.openModal('om-link-modal');
+  }
+
+  setOMLinkUrl(token, om, station) {
+    const url = this.omLinkUrl(token);
+    document.getElementById('om-link-url').value = url;
+    document.getElementById('om-link-open').href = url;
+    const machine = om ? (om.totemName || station?.nome || om.devno) : 'a máquina';
+    const text = `Olá! Ordem de manutenção da ${machine}${station?.local ? ` (${station.local})` : ''}: ${om?.message || ''}\nPreencha o atendimento neste link: ${url}`;
+    document.getElementById('om-link-whatsapp').href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+
+  setupOMLink() {
+    const copyBtn = document.getElementById('om-link-copy');
+    if (!copyBtn) return;
+    copyBtn.addEventListener('click', async () => {
+      const input = document.getElementById('om-link-url');
+      try {
+        await navigator.clipboard.writeText(input.value);
+      } catch (_) {
+        input.select();
+        document.execCommand('copy');
+      }
+      copyBtn.textContent = 'Copiado';
+      setTimeout(() => { copyBtn.textContent = 'Copiar'; }, 1600);
+    });
+
+    document.getElementById('om-link-regenerate').addEventListener('click', async () => {
+      if (!this.activeOMLinkId) return;
+      if (!confirm('Gerar um novo link?\n\nO link atual para de funcionar na hora. Use se o link foi enviado para a pessoa errada.')) return;
+      try {
+        const res = await fetch(`/api/v1/admin/maintenance/${encodeURIComponent(this.activeOMLinkId)}/link/regenerate`, {
+          method: 'POST', headers: { 'Authorization': `Bearer ${this.token}` }
+        }).then(r => r.json());
+        if (!res.success) { this.showToast(res.message || 'Não foi possível gerar o link.', 'err'); return; }
+        const om = (this.oms || []).find(o => o.id === this.activeOMLinkId);
+        this.setOMLinkUrl(res.data.token, om, this.stations.find(s => s.devno === om?.devno));
+        this.showToast(res.message);
+      } catch (_) {
+        this.showToast('Falha na comunicação com o servidor.', 'err');
+      }
+    });
+
+    document.getElementById('omr-link').addEventListener('click', () => {
+      if (this.activeOMReportId) this.openOMLinkModal(this.activeOMReportId);
+    });
   }
 
   // --- Relatório de atendimento do técnico ---
@@ -5313,7 +5523,7 @@ class CapaxeroDashboard {
               <span class="c-icon">${ICONS.ticket}</span> ${c.code}
             </span>
           </td>
-          <td><div class="coupon-desc-text">${c.description || '--'}</div></td>
+          <td><div class="coupon-desc-text">${c.description || '--'}</div>${this.isAdminUser() ? `<div class="coupon-owner">${c.ownerName ? `Dono: ${escHtml(c.ownerName)}` : 'Rede (admin)'}</div>` : ''}</td>
           <td>
             <span class="coupon-discount-badge">
               ${c.discountPercent}% OFF
@@ -5606,7 +5816,18 @@ class CapaxeroDashboard {
         </label>
       `).join('');
     }
+    this.fillCouponOwnerSelect('nc-owner', '');
     this.openModal('new-coupon-modal');
+  }
+
+  // Seletor "Cupom de" (só admin): rede ou um dono
+  fillCouponOwnerSelect(id, value) {
+    const sel = document.getElementById(id);
+    if (!sel || !this.isAdminUser()) return;
+    const owners = (this.state.users || []).filter(u => u.role === 'OWNER');
+    sel.innerHTML = '<option value="">Rede (só o admin vê)</option>' + owners
+      .map(u => `<option value="${escHtml(u.id)}">${escHtml(u.responsible_name || u.company_name || u.username)}</option>`).join('');
+    sel.value = value || '';
   }
 
   openCouponQrModal(code) {
@@ -5729,6 +5950,7 @@ class CapaxeroDashboard {
 
     this.selectedCouponCode = code;
     this.editingCoupon = coupon;
+    this.fillCouponOwnerSelect('ec-owner', coupon.ownerId || '');
 
     const badge = document.getElementById('edit-modal-code-badge');
     if (badge) badge.innerHTML = `${ICONS.ticket} ${coupon.code}`;
@@ -5801,7 +6023,7 @@ class CapaxeroDashboard {
     if (summary) summary.innerHTML = '';
 
     try {
-      const res = await fetch(`/api/v1/coupons/${encodeURIComponent(code)}/redemptions`).then(r => r.json());
+      const res = await fetch(`/api/v1/coupons/${encodeURIComponent(code)}/redemptions`, { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
       if (!res.success) throw new Error(res.message || 'Falha ao carregar');
 
       const rows = res.data || [];
@@ -5920,7 +6142,8 @@ class CapaxeroDashboard {
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
         body: JSON.stringify({
           description, discountPercent, maxUsages,
-          maxUsagesPerCpf, requireCpf, applicableMode, allowedTotems
+          maxUsagesPerCpf, requireCpf, applicableMode, allowedTotems,
+          ...(this.isAdminUser() ? { ownerId: document.getElementById('ec-owner').value || null } : {})
         })
       }).then(r => r.json());
 
@@ -5991,7 +6214,10 @@ class CapaxeroDashboard {
       const res = await fetch('/api/v1/coupons', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
-        body: JSON.stringify({ code, description, discountPercent, maxUsages, maxUsagesPerCpf, requireCpf, applicableMode, allowedTotems })
+        body: JSON.stringify({
+          code, description, discountPercent, maxUsages, maxUsagesPerCpf, requireCpf, applicableMode, allowedTotems,
+          ...(this.isAdminUser() ? { ownerId: document.getElementById('nc-owner').value || null } : {})
+        })
       }).then(r => r.json());
 
       if (res.success) {

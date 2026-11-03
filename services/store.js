@@ -99,6 +99,9 @@ class StoreFacade {
   openMaintenanceOrder(devno, data) { return this.db.openMaintenanceOrder(devno, data); }
   addMaintenanceComment(alertId, data) { return this.db.addMaintenanceComment(alertId, data); }
   saveMaintenanceReport(alertId, report, author) { return this.db.saveMaintenanceReport(alertId, report, author); }
+  getOmLinkToken(alertId, author) { return this.db.getOmLinkToken(alertId, author); }
+  regenerateOmLinkToken(alertId, author) { return this.db.regenerateOmLinkToken(alertId, author); }
+  getAlertByOmLinkToken(token) { return this.db.getAlertByOmLinkToken(token); }
   getSuppliesOverview(user) { return this.db.getSuppliesOverview(user); }
   getCostConfig() { return this.db.getCostConfig(); }
   getCostItem(id) { return this.db.getCostItem(id); }
@@ -136,7 +139,10 @@ class StoreFacade {
   deleteCoupon(code) { return this.db.deleteCoupon(code); }
   resetCoupon(code) { return this.db.resetCoupon(code); }
   redeemCoupon(code, totemId, details) { return this.db.redeemCoupon(code, totemId, details); }
-  resetCoupons(scope) { return this.db.resetCoupons(scope); }
+  resetCoupons(scope, onlyFor) { return this.db.resetCoupons(scope, onlyFor); }
+  couponOwnerIdFor(user) { return this.db.couponOwnerIdFor(user); }
+  canManageCoupon(user, coupon) { return this.db.canManageCoupon(user, coupon); }
+  couponValidOnTotem(coupon, totemId) { return this.db.couponValidOnTotem(coupon, totemId); }
   checkCouponCpf(coupon, cpf) { return this.db.checkCouponCpf(coupon, cpf); }
   countCpfUsages(coupon, cpf) { return this.db.countCpfUsages(coupon, cpf); }
   getCouponRedemptions(code) { return this.db.getCouponRedemptions(code); }
