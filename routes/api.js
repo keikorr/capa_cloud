@@ -170,7 +170,8 @@ router.get(['/totem/config/:devno', '/totems/:totemId/config'], (req, res) => {
       mistSaturationSeconds: currentModes.basica?.mistSaturationSeconds || 45,
       thermalDryingSeconds: c.basicDryingTime !== undefined ? Number(c.basicDryingTime) : (currentModes.basica?.thermalDryingSeconds || 120),
       ozoneExhaustSeconds: c.basicExhaustTime !== undefined ? Number(c.basicExhaustTime) : (currentModes.basica?.ozoneExhaustSeconds || 115),
-      fragranceSeconds: currentModes.basica?.fragranceSeconds || 5
+      fragranceSeconds: currentModes.basica?.fragranceSeconds || 5,
+      fragranceDuringDrying: currentModes.basica?.fragranceDuringDrying === true
     },
     intermediaria: {
       isEnabled: c.interEnabled !== undefined ? Boolean(c.interEnabled) : (currentModes.intermediaria?.isEnabled !== false),
@@ -180,7 +181,8 @@ router.get(['/totem/config/:devno', '/totems/:totemId/config'], (req, res) => {
       mistSaturationSeconds: currentModes.intermediaria?.mistSaturationSeconds || 45,
       thermalDryingSeconds: c.interDryingTime !== undefined ? Number(c.interDryingTime) : (currentModes.intermediaria?.thermalDryingSeconds || 150),
       ozoneExhaustSeconds: c.interExhaustTime !== undefined ? Number(c.interExhaustTime) : (currentModes.intermediaria?.ozoneExhaustSeconds || 125),
-      fragranceSeconds: currentModes.intermediaria?.fragranceSeconds || 5
+      fragranceSeconds: currentModes.intermediaria?.fragranceSeconds || 5,
+      fragranceDuringDrying: currentModes.intermediaria?.fragranceDuringDrying === true
     },
     avancada: {
       isEnabled: c.advEnabled !== undefined ? Boolean(c.advEnabled) : (currentModes.avancada?.isEnabled !== false),
@@ -190,7 +192,8 @@ router.get(['/totem/config/:devno', '/totems/:totemId/config'], (req, res) => {
       mistSaturationSeconds: currentModes.avancada?.mistSaturationSeconds || 45,
       thermalDryingSeconds: c.advDryingTime !== undefined ? Number(c.advDryingTime) : (currentModes.avancada?.thermalDryingSeconds || 180),
       ozoneExhaustSeconds: c.advExhaustTime !== undefined ? Number(c.advExhaustTime) : (currentModes.avancada?.ozoneExhaustSeconds || 135),
-      fragranceSeconds: currentModes.avancada?.fragranceSeconds || 5
+      fragranceSeconds: currentModes.avancada?.fragranceSeconds || 5,
+      fragranceDuringDrying: currentModes.avancada?.fragranceDuringDrying === true
     }
   };
 
@@ -1202,6 +1205,135 @@ router.post('/coupons/reset-test', (req, res) => {
     resetCount,
     message: 'Cupons de teste restaurados para estado não utilizado'
   });
+});
+
+// --- Códigos de indicação ---
+// Mesmo modelo dos cupons: cada código pertence a uma conta (ownerId; null = rede/admin).
+function requireOwnReferral(req, res, user) {
+  const referral = store.getReferral(req.params.code);
+  if (!referral || !store.canManageReferral(user, referral)) {
+    res.status(404).json({ success: false, message: 'Código de indicação não encontrado.' });
+    return null;
+  }
+  return referral;
+}
+
+/**
+ * GET /api/v1/referrals
+ * Painel (com login): só os códigos da conta; o admin vê todos, com o nome do dono.
+ */
+router.get('/referrals', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  let list = store.getReferralsList().filter(r => store.canManageReferral(user, r));
+  if (user.role === 'CRPADMIN') {
+    list = list.map(r => {
+      const owner = r.ownerId ? store.getUserById(r.ownerId) : null;
+      return { ...r, ownerName: owner ? (owner.responsible_name || owner.company_name || owner.username) : null };
+    });
+  }
+  return res.json({ code: 0, success: true, data: list });
+});
+
+/**
+ * POST /api/v1/referrals
+ * Cria ou atualiza um código de indicação
+ */
+router.post('/referrals', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+
+  const code = String(req.body.code || '').trim();
+  if (!code) return res.status(400).json({ success: false, message: 'Código de indicação é obrigatório.' });
+
+  const existing = store.getReferral(code);
+  if (existing && !store.canManageReferral(user, existing)) {
+    return res.status(409).json({ success: false, message: 'Este código já está em uso por outra conta.' });
+  }
+  if (invalidCouponTotems(user, req.body.allowedTotems).length) {
+    return res.status(403).json({ success: false, message: 'Você só pode escolher máquinas da sua conta.' });
+  }
+  const owner = resolveCouponOwner(user, req.body.ownerId);
+  if (owner.error) return res.status(400).json({ success: false, message: owner.error });
+
+  try {
+    const referral = store.addReferral({ ...req.body, ...owner });
+    return res.status(existing ? 200 : 201).json({
+      success: true,
+      message: existing ? 'Código de indicação atualizado!' : 'Código de indicação cadastrado!',
+      data: referral
+    });
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * DELETE /api/v1/referrals/:code
+ */
+router.delete('/referrals/:code', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  if (!requireOwnReferral(req, res, user)) return;
+  store.deleteReferral(req.params.code);
+  return res.json({ success: true, message: 'Código de indicação excluído.' });
+});
+
+/**
+ * GET /api/v1/referrals/:code/qrcode.png
+ * QR Code com o código (o totem lê no leitor óptico, igual aos cupons)
+ */
+router.get('/referrals/:code/qrcode.png', async (req, res) => {
+  const referral = store.getReferral(req.params.code);
+  if (!referral) return res.status(404).json({ success: false, message: 'Código de indicação não encontrado.' });
+  try {
+    const size = Math.min(1000, Math.max(120, parseInt(req.query.size, 10) || 400));
+    const buffer = await QRCode.toBuffer(referral.code, { width: size, margin: 2, errorCorrectionLevel: 'M' });
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Disposition', `inline; filename="indicacao_${referral.code}_qrcode.png"`);
+    return res.send(buffer);
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'QRCODE_GEN_ERROR', message: err.message });
+  }
+});
+
+/**
+ * GET /api/v1/referrals/:code?totemId=
+ * Validação pelo totem (sem login): só diz se o código vale e quem indicou.
+ */
+router.get('/referrals/:code', (req, res) => {
+  const referral = store.getReferral(req.params.code);
+  if (!referral) {
+    return res.status(404).json({ success: false, error: 'REFERRAL_NOT_FOUND', message: 'Código de indicação não encontrado.' });
+  }
+  const reason = store.referralBlockReason(referral, String(req.query.totemId || ''));
+  if (reason) {
+    return res.status(403).json({ success: false, error: 'REFERRAL_NOT_ALLOWED', message: reason });
+  }
+  return res.json({
+    success: true,
+    code: referral.code,
+    name: referral.name,
+    description: referral.description || '',
+    discountPercent: referral.discountPercent || 0
+  });
+});
+
+/**
+ * POST /api/v1/referrals/:code/redeem
+ * Registra o uso do código quando o pagamento é aprovado
+ */
+router.post('/referrals/:code/redeem', (req, res) => {
+  const { totemId, selectedMode, orderId, discountAppliedInCents } = req.body || {};
+  const result = store.redeemReferral(req.params.code, totemId, { selectedMode, orderId, discountAppliedInCents });
+  if (!result) return res.status(404).json({ success: false, message: 'Código de indicação não encontrado.' });
+  if (result.error) return res.status(400).json({ success: false, error: result.error, message: result.message });
+
+  wsManager.broadcastDashboardUpdate();
+  return res.json({ success: true, code: result.code, currentUsages: result.currentUsages, message: 'Indicação registrada.' });
 });
 
 /**

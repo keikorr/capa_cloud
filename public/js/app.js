@@ -407,6 +407,7 @@ class CapaxeroDashboard {
     toggleTab(document.querySelector('.nav-tab-btn[data-page="dashboard"]'), this.can('viewRevenue'));
     toggleTab(document.getElementById('tab-coupons'), this.can('couponsMaintenance'));
     toggleTab(document.getElementById('tab-insumos'), this.can('couponsMaintenance'));
+    toggleTab(document.getElementById('tab-referrals'), this.can('couponsMaintenance'));
     // Catálogo e preços: só dono e admin cadastram (funcionário só registra trocas)
     document.body.classList.toggle('is-employee', this.isEmployee());
     toggleTab(document.getElementById('tab-funcionarios'), this.canManageEmployees());
@@ -858,7 +859,7 @@ class CapaxeroDashboard {
     if (pageId === 'cadastros' || pageId === 'manutencao' || pageId === 'custos') return isAdmin;
     if (pageId === 'funcionarios') return this.canManageEmployees();
     if (pageId === 'dashboard') return this.can('viewRevenue');
-    if (pageId === 'coupons' || pageId === 'insumos') return this.can('couponsMaintenance');
+    if (pageId === 'coupons' || pageId === 'insumos' || pageId === 'referrals') return this.can('couponsMaintenance');
     return true;
   }
 
@@ -898,6 +899,7 @@ class CapaxeroDashboard {
     else if (pageId === 'locais') this.renderLocais();
     else if (pageId === 'dashboard') this.renderDashboard();
     else if (pageId === 'coupons') this.renderCoupons();
+    else if (pageId === 'referrals') this.loadReferrals();
     else if (pageId === 'cadastros') this.renderCadastros();
     else if (pageId === 'funcionarios') this.renderFuncionarios();
     else if (pageId === 'insumos') this.loadSupplies();
@@ -1618,6 +1620,7 @@ class CapaxeroDashboard {
     if (exportBtn) exportBtn.addEventListener('click', () => this.exportStationHistory());
     this.setupOMLink();
     this.setupSupplies();
+    this.setupReferrals();
     this.setupCosts();
     this.setupReports();
 
@@ -1702,7 +1705,8 @@ class CapaxeroDashboard {
               mistSaturationSeconds: Number(document.getElementById('conf-basic-sat').value),
               thermalDryingSeconds: Number(document.getElementById('conf-basic-dry').value),
               ozoneExhaustSeconds: Number(document.getElementById('conf-basic-ozone').value),
-              fragranceSeconds: Number(document.getElementById('conf-basic-frag').value)
+              fragranceSeconds: Number(document.getElementById('conf-basic-frag').value),
+              fragranceDuringDrying: document.getElementById('conf-basic-frag-dry').checked
             },
             intermediaria: {
               isEnabled: document.getElementById('conf-inter-enabled').checked,
@@ -1712,7 +1716,8 @@ class CapaxeroDashboard {
               mistSaturationSeconds: Number(document.getElementById('conf-inter-sat').value),
               thermalDryingSeconds: Number(document.getElementById('conf-inter-dry').value),
               ozoneExhaustSeconds: Number(document.getElementById('conf-inter-ozone').value),
-              fragranceSeconds: Number(document.getElementById('conf-inter-frag').value)
+              fragranceSeconds: Number(document.getElementById('conf-inter-frag').value),
+              fragranceDuringDrying: document.getElementById('conf-inter-frag-dry').checked
             },
             avancada: {
               isEnabled: document.getElementById('conf-adv-enabled').checked,
@@ -1722,7 +1727,8 @@ class CapaxeroDashboard {
               mistSaturationSeconds: Number(document.getElementById('conf-adv-sat').value),
               thermalDryingSeconds: Number(document.getElementById('conf-adv-dry').value),
               ozoneExhaustSeconds: Number(document.getElementById('conf-adv-ozone').value),
-              fragranceSeconds: Number(document.getElementById('conf-adv-frag').value)
+              fragranceSeconds: Number(document.getElementById('conf-adv-frag').value),
+              fragranceDuringDrying: document.getElementById('conf-adv-frag-dry').checked
             }
           },
           paymentMethods: {
@@ -3254,6 +3260,7 @@ class CapaxeroDashboard {
     setVal('conf-basic-dry', basica.thermalDryingSeconds ?? 120);
     setVal('conf-basic-ozone', basica.ozoneExhaustSeconds ?? 115);
     setVal('conf-basic-frag', basica.fragranceSeconds ?? 5);
+    setChk('conf-basic-frag-dry', basica.fragranceDuringDrying === true);
 
     // Intermediária
     setChk('conf-inter-enabled', inter.isEnabled !== false);
@@ -3264,6 +3271,7 @@ class CapaxeroDashboard {
     setVal('conf-inter-dry', inter.thermalDryingSeconds ?? 150);
     setVal('conf-inter-ozone', inter.ozoneExhaustSeconds ?? 125);
     setVal('conf-inter-frag', inter.fragranceSeconds ?? 5);
+    setChk('conf-inter-frag-dry', inter.fragranceDuringDrying === true);
 
     // Avançada
     setChk('conf-adv-enabled', avanc.isEnabled !== false);
@@ -3274,6 +3282,7 @@ class CapaxeroDashboard {
     setVal('conf-adv-dry', avanc.thermalDryingSeconds ?? 180);
     setVal('conf-adv-ozone', avanc.ozoneExhaustSeconds ?? 135);
     setVal('conf-adv-frag', avanc.fragranceSeconds ?? 5);
+    setChk('conf-adv-frag-dry', avanc.fragranceDuringDrying === true);
 
     // Métodos de pagamento
     setChk('conf-pay-pix', pm.isPixEnabled !== false && rawCfg.isPixEnabled !== false);
@@ -4773,6 +4782,145 @@ class CapaxeroDashboard {
         <td class="revenue-only">${h.costPerWash != null ? fmtBRL(h.costPerWash) : '—'}</td>
         <td class="muted">${escHtml(h.replacedBy || '—')}</td>
       </tr>`).join('') : `<tr><td colspan="8" class="sup-empty-cell">As trocas registradas aparecem aqui, com quantas lavagens cada insumo rendeu.</td></tr>`;
+  }
+
+  // ==========================================
+  // INDICAÇÕES
+  // ==========================================
+  async referralRequest(method, url, body) {
+    const res = await fetch(`/api/v1/referrals${url}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+      body: body ? JSON.stringify(body) : undefined
+    }).then(r => r.json());
+    return res;
+  }
+
+  async loadReferrals() {
+    try {
+      const res = await this.referralRequest('GET', '');
+      if (!res.success) return this.showToast(res.message || 'Não foi possível carregar as indicações.', 'err');
+      this.referrals = res.data || [];
+      this.renderReferrals();
+    } catch (_) {
+      this.showToast('Falha na comunicação com o servidor.', 'err');
+    }
+  }
+
+  renderReferrals() {
+    const tbody = document.getElementById('referrals-tbody');
+    if (!tbody) return;
+    const list = this.referrals || [];
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="sup-empty-cell">Nenhum código ainda. Clique em “+ Novo código” para criar o primeiro.</td></tr>';
+      return;
+    }
+    const admin = this.isAdminUser();
+    tbody.innerHTML = list.map(r => {
+      const code = escHtml(r.code);
+      const usage = r.maxUsages > 0 ? `${r.currentUsages || 0} / ${r.maxUsages}` : `${r.currentUsages || 0}`;
+      const machines = r.allowedTotems?.length ? escHtml(r.allowedTotems.join(', ')) : 'Todas';
+      return `<tr>
+        <td><span class="coupon-code-pill" data-ref-qr="${code}" title="Ver QR Code">${ICONS.ticket} ${code}</span></td>
+        <td><div style="font-weight:600;">${escHtml(r.name)}</div>${admin ? `<div class="coupon-owner">${r.ownerName ? `Dono: ${escHtml(r.ownerName)}` : 'Rede (admin)'}</div>` : ''}</td>
+        <td>${r.discountPercent ? `${r.discountPercent}%` : '—'}</td>
+        <td style="font-variant-numeric:tabular-nums;">${usage}</td>
+        <td class="muted">${machines}</td>
+        <td><span class="coupon-status-chip ${r.active === false ? 'exhausted' : 'active'}">${r.active === false ? 'Desativado' : 'Ativo'}</span></td>
+        <td style="text-align:right;">
+          <div class="coupon-actions-row">
+            <button class="btn-coupon-qr" data-ref-qr="${code}">QR Code</button>
+            <button class="btn-coupon-edit" data-ref-edit="${code}">Editar</button>
+            <button class="btn-coupon-delete" data-ref-del="${code}" title="Excluir">${ICONS.trash}</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  openReferralModal(referral = null) {
+    this.editingReferral = referral ? referral.code : null;
+    document.getElementById('referral-modal-title').textContent = referral ? 'Editar código de indicação' : 'Novo código de indicação';
+    const codeEl = document.getElementById('ref-code');
+    codeEl.value = referral?.code || '';
+    codeEl.disabled = Boolean(referral);
+    document.getElementById('ref-name').value = referral?.name || '';
+    document.getElementById('ref-discount').value = referral?.discountPercent ?? 0;
+    document.getElementById('ref-max').value = referral?.maxUsages ?? 0;
+    document.getElementById('ref-active').checked = referral ? referral.active !== false : true;
+    document.getElementById('ref-error').style.display = 'none';
+
+    const sel = document.getElementById('ref-totems');
+    const chosen = new Set(referral?.allowedTotems || []);
+    sel.innerHTML = (this.stations || []).map(s =>
+      `<option value="${escHtml(s.devno)}" ${chosen.has(String(s.devno).toUpperCase()) ? 'selected' : ''}>${escHtml(s.nome || s.devno)} (${escHtml(s.devno)})</option>`).join('');
+
+    const ownerSel = document.getElementById('ref-owner');
+    if (ownerSel && this.isAdminUser()) {
+      const owners = (this.state.users || []).filter(u => u.role === 'OWNER');
+      ownerSel.innerHTML = '<option value="">Rede (só o admin vê)</option>' + owners
+        .map(u => `<option value="${escHtml(u.id)}">${escHtml(u.responsible_name || u.company_name || u.username)}</option>`).join('');
+      ownerSel.value = referral?.ownerId || '';
+    }
+    this.openModal('referral-modal');
+  }
+
+  setupReferrals() {
+    const page = document.getElementById('page-referrals');
+    if (!page) return;
+    document.getElementById('btn-open-new-referral').addEventListener('click', () => this.openReferralModal());
+
+    page.addEventListener('click', async (e) => {
+      const t = e.target.closest('[data-ref-qr],[data-ref-edit],[data-ref-del]');
+      if (!t) return;
+      if (t.dataset.refQr) {
+        const code = t.dataset.refQr;
+        this.currentReferralQr = code;
+        document.getElementById('referral-qr-title').textContent = `QR Code — ${code}`;
+        document.getElementById('referral-qr-img').src = `/api/v1/referrals/${encodeURIComponent(code)}/qrcode.png?size=400&t=${Date.now()}`;
+        this.openModal('referral-qr-modal');
+      } else if (t.dataset.refEdit) {
+        this.openReferralModal((this.referrals || []).find(r => r.code === t.dataset.refEdit));
+      } else if (t.dataset.refDel) {
+        if (!confirm(`Excluir o código ${t.dataset.refDel}?\n\nO histórico de usos dele também será apagado.`)) return;
+        const res = await this.referralRequest('DELETE', `/${encodeURIComponent(t.dataset.refDel)}`).catch(() => null);
+        this.showToast(res?.message || 'Falha na comunicação com o servidor.', res?.success ? 'ok' : 'err');
+        if (res?.success) this.loadReferrals();
+      }
+    });
+
+    document.getElementById('referral-qr-download').addEventListener('click', () => {
+      if (!this.currentReferralQr) return;
+      const a = document.createElement('a');
+      a.href = `/api/v1/referrals/${encodeURIComponent(this.currentReferralQr)}/qrcode.png?size=600`;
+      a.download = `CAPAXERO_INDICACAO_${this.currentReferralQr}.png`;
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+
+    document.getElementById('form-referral').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('ref-error');
+      err.style.display = 'none';
+      const body = {
+        code: document.getElementById('ref-code').value.trim(),
+        name: document.getElementById('ref-name').value.trim(),
+        discountPercent: Number(document.getElementById('ref-discount').value) || 0,
+        maxUsages: Number(document.getElementById('ref-max').value) || 0,
+        active: document.getElementById('ref-active').checked,
+        allowedTotems: [...document.getElementById('ref-totems').selectedOptions].map(o => o.value)
+      };
+      if (this.isAdminUser()) body.ownerId = document.getElementById('ref-owner').value || null;
+      if (!body.code || !body.name) { err.textContent = 'Informe o código e quem indica.'; err.style.display = 'block'; return; }
+      try {
+        const res = await this.referralRequest('POST', '', body);
+        if (!res.success) { err.textContent = res.message || 'Não foi possível salvar.'; err.style.display = 'block'; return; }
+        this.showToast(res.message);
+        this.closeModal('referral-modal');
+        this.loadReferrals();
+      } catch (_) {
+        err.textContent = 'Falha na comunicação com o servidor.'; err.style.display = 'block';
+      }
+    });
   }
 
   setupSupplies() {

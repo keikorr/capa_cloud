@@ -112,6 +112,7 @@ class RelationalDatabase {
     if (!Array.isArray(this.tables.transactions)) this.tables.transactions = [];
     if (!Array.isArray(this.tables.alerts)) this.tables.alerts = [];
     if (!Array.isArray(this.tables.coupons)) this.tables.coupons = [];
+    if (!Array.isArray(this.tables.referrals)) this.tables.referrals = [];
     if (!Array.isArray(this.tables.weeklyRoute)) this.tables.weeklyRoute = [];
     if (!Array.isArray(this.tables.supplies)) this.tables.supplies = [];
     if (!Array.isArray(this.tables.supplyInstalls)) this.tables.supplyInstalls = [];
@@ -759,9 +760,9 @@ class RelationalDatabase {
         isDebitEnabled: true,
         isCouponsEnabled: true,
         modes: {
-          basica: { isEnabled: true, priceInCents: 1400, uvSeconds: 60, mistSpraySeconds: 15, mistSaturationSeconds: 45, thermalDryingSeconds: 120, ozoneExhaustSeconds: 115, fragranceSeconds: 5 },
-          intermediaria: { isEnabled: true, priceInCents: 1700, uvSeconds: 75, mistSpraySeconds: 20, mistSaturationSeconds: 45, thermalDryingSeconds: 150, ozoneExhaustSeconds: 125, fragranceSeconds: 5 },
-          avancada: { isEnabled: true, priceInCents: 2000, uvSeconds: 90, mistSpraySeconds: 25, mistSaturationSeconds: 45, thermalDryingSeconds: 180, ozoneExhaustSeconds: 135, fragranceSeconds: 5 }
+          basica: { isEnabled: true, priceInCents: 1400, uvSeconds: 60, mistSpraySeconds: 15, mistSaturationSeconds: 45, thermalDryingSeconds: 120, ozoneExhaustSeconds: 115, fragranceSeconds: 5, fragranceDuringDrying: false },
+          intermediaria: { isEnabled: true, priceInCents: 1700, uvSeconds: 75, mistSpraySeconds: 20, mistSaturationSeconds: 45, thermalDryingSeconds: 150, ozoneExhaustSeconds: 125, fragranceSeconds: 5, fragranceDuringDrying: false },
+          avancada: { isEnabled: true, priceInCents: 2000, uvSeconds: 90, mistSpraySeconds: 25, mistSaturationSeconds: 45, thermalDryingSeconds: 180, ozoneExhaustSeconds: 135, fragranceSeconds: 5, fragranceDuringDrying: false }
         },
         cieloMerchantId: "",
         cieloMerchantKey: ""
@@ -827,7 +828,8 @@ class RelationalDatabase {
         mistSaturationSeconds: incomingModes.basica?.mistSaturationSeconds !== undefined ? Number(incomingModes.basica.mistSaturationSeconds) : (oldModes.basica?.mistSaturationSeconds || 45),
         thermalDryingSeconds: incomingModes.basica?.thermalDryingSeconds !== undefined ? Number(incomingModes.basica.thermalDryingSeconds) : (safeConfig.basicDryingTime !== undefined ? Number(safeConfig.basicDryingTime) : (oldModes.basica?.thermalDryingSeconds || 120)),
         ozoneExhaustSeconds: incomingModes.basica?.ozoneExhaustSeconds !== undefined ? Number(incomingModes.basica.ozoneExhaustSeconds) : (safeConfig.basicExhaustTime !== undefined ? Number(safeConfig.basicExhaustTime) : (oldModes.basica?.ozoneExhaustSeconds || 115)),
-        fragranceSeconds: incomingModes.basica?.fragranceSeconds !== undefined ? Number(incomingModes.basica.fragranceSeconds) : (oldModes.basica?.fragranceSeconds || 5)
+        fragranceSeconds: incomingModes.basica?.fragranceSeconds !== undefined ? Number(incomingModes.basica.fragranceSeconds) : (oldModes.basica?.fragranceSeconds || 5),
+        fragranceDuringDrying: incomingModes.basica?.fragranceDuringDrying !== undefined ? Boolean(incomingModes.basica.fragranceDuringDrying) : Boolean(oldModes.basica?.fragranceDuringDrying)
       },
       intermediaria: {
         isEnabled: incomingModes.intermediaria?.isEnabled !== undefined ? Boolean(incomingModes.intermediaria.isEnabled) : (safeConfig.interEnabled !== undefined ? Boolean(safeConfig.interEnabled) : (oldModes.intermediaria?.isEnabled !== false)),
@@ -837,7 +839,8 @@ class RelationalDatabase {
         mistSaturationSeconds: incomingModes.intermediaria?.mistSaturationSeconds !== undefined ? Number(incomingModes.intermediaria.mistSaturationSeconds) : (oldModes.intermediaria?.mistSaturationSeconds || 45),
         thermalDryingSeconds: incomingModes.intermediaria?.thermalDryingSeconds !== undefined ? Number(incomingModes.intermediaria.thermalDryingSeconds) : (safeConfig.interDryingTime !== undefined ? Number(safeConfig.interDryingTime) : (oldModes.intermediaria?.thermalDryingSeconds || 150)),
         ozoneExhaustSeconds: incomingModes.intermediaria?.ozoneExhaustSeconds !== undefined ? Number(incomingModes.intermediaria.ozoneExhaustSeconds) : (safeConfig.interExhaustTime !== undefined ? Number(safeConfig.interExhaustTime) : (oldModes.intermediaria?.ozoneExhaustSeconds || 125)),
-        fragranceSeconds: incomingModes.intermediaria?.fragranceSeconds !== undefined ? Number(incomingModes.intermediaria.fragranceSeconds) : (oldModes.intermediaria?.fragranceSeconds || 5)
+        fragranceSeconds: incomingModes.intermediaria?.fragranceSeconds !== undefined ? Number(incomingModes.intermediaria.fragranceSeconds) : (oldModes.intermediaria?.fragranceSeconds || 5),
+        fragranceDuringDrying: incomingModes.intermediaria?.fragranceDuringDrying !== undefined ? Boolean(incomingModes.intermediaria.fragranceDuringDrying) : Boolean(oldModes.intermediaria?.fragranceDuringDrying)
       },
       avancada: {
         isEnabled: incomingModes.avancada?.isEnabled !== undefined ? Boolean(incomingModes.avancada.isEnabled) : (safeConfig.advEnabled !== undefined ? Boolean(safeConfig.advEnabled) : (oldModes.avancada?.isEnabled !== false)),
@@ -847,7 +850,8 @@ class RelationalDatabase {
         mistSaturationSeconds: incomingModes.avancada?.mistSaturationSeconds !== undefined ? Number(incomingModes.avancada.mistSaturationSeconds) : (oldModes.avancada?.mistSaturationSeconds || 45),
         thermalDryingSeconds: incomingModes.avancada?.thermalDryingSeconds !== undefined ? Number(incomingModes.avancada.thermalDryingSeconds) : (safeConfig.advDryingTime !== undefined ? Number(safeConfig.advDryingTime) : (oldModes.avancada?.thermalDryingSeconds || 180)),
         ozoneExhaustSeconds: incomingModes.avancada?.ozoneExhaustSeconds !== undefined ? Number(incomingModes.avancada.ozoneExhaustSeconds) : (safeConfig.advExhaustTime !== undefined ? Number(safeConfig.advExhaustTime) : (oldModes.avancada?.ozoneExhaustSeconds || 135)),
-        fragranceSeconds: incomingModes.avancada?.fragranceSeconds !== undefined ? Number(incomingModes.avancada.fragranceSeconds) : (oldModes.avancada?.fragranceSeconds || 5)
+        fragranceSeconds: incomingModes.avancada?.fragranceSeconds !== undefined ? Number(incomingModes.avancada.fragranceSeconds) : (oldModes.avancada?.fragranceSeconds || 5),
+        fragranceDuringDrying: incomingModes.avancada?.fragranceDuringDrying !== undefined ? Boolean(incomingModes.avancada.fragranceDuringDrying) : Boolean(oldModes.avancada?.fragranceDuringDrying)
       }
     };
 
@@ -2055,6 +2059,115 @@ class RelationalDatabase {
 
     this.save();
     return coupon;
+  }
+
+  // ==========================================
+  // CÓDIGOS DE INDICAÇÃO
+  // ==========================================
+  // Cada dono cadastra os próprios códigos (ownerId; null = rede/admin). O cliente digita
+  // o código no totem; o resgate fica registrado para o dono saber quem indicou.
+  canManageReferral(user, referral) {
+    return this.canManageCoupon(user, referral);
+  }
+
+  getReferralsList() {
+    return (this.tables.referrals || []).map(r => ({
+      ...r,
+      redemptions: Array.isArray(r.redemptions) ? r.redemptions : []
+    }));
+  }
+
+  getReferral(code) {
+    if (!code) return null;
+    const clean = String(code).trim().toUpperCase();
+    return (this.tables.referrals || []).find(r => r.code.toUpperCase() === clean) || null;
+  }
+
+  addReferral(data) {
+    const code = (data.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!code) throw new Error('Código de indicação é obrigatório (use letras, números, - ou _).');
+
+    const rawDiscount = Number(data.discountPercent);
+    const discountPercent = Number.isFinite(rawDiscount) ? Math.min(99, Math.max(0, Math.floor(rawDiscount))) : 0;
+    const rawMax = Number(data.maxUsages);
+    const maxUsages = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0; // 0 = sem limite
+
+    let allowedTotems = null;
+    if (Array.isArray(data.allowedTotems)) {
+      allowedTotems = data.allowedTotems.filter(t => t && t !== 'TODAS' && t !== 'ALL').map(t => String(t).trim().toUpperCase());
+      if (allowedTotems.length === 0) allowedTotems = null;
+    }
+
+    const list = this.tables.referrals;
+    const index = list.findIndex(r => r.code.toUpperCase() === code);
+    const existing = index !== -1 ? list[index] : null;
+
+    const referral = {
+      code,
+      name: String(data.name || '').trim() || code,
+      description: String(data.description || '').trim(),
+      discountPercent,
+      maxUsages,
+      allowedTotems,
+      active: data.active === undefined ? (existing ? existing.active !== false : true) : Boolean(data.active),
+      currentUsages: existing ? (existing.currentUsages || 0) : 0,
+      redemptions: existing && Array.isArray(existing.redemptions) ? existing.redemptions : [],
+      ownerId: data.ownerId !== undefined ? (data.ownerId || null) : (existing?.ownerId || null),
+      createdAt: existing ? existing.createdAt : new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    if (index !== -1) list[index] = referral;
+    else list.unshift(referral);
+
+    this.save();
+    return referral;
+  }
+
+  deleteReferral(code) {
+    if (!code) return false;
+    const clean = String(code).trim().toUpperCase();
+    const before = this.tables.referrals.length;
+    this.tables.referrals = this.tables.referrals.filter(r => r.code.toUpperCase() !== clean);
+    this.save();
+    return this.tables.referrals.length < before;
+  }
+
+  /** Motivo pelo qual o código não vale nesta máquina/momento, ou null se estiver liberado. */
+  referralBlockReason(referral, totemId) {
+    if (referral.active === false) return 'Este código de indicação está desativado.';
+    if (referral.maxUsages > 0 && (referral.currentUsages || 0) >= referral.maxUsages) {
+      return 'Este código de indicação atingiu o limite de usos.';
+    }
+    if (!this.couponValidOnTotem(referral, totemId)) {
+      return `Este código não é válido para a máquina ${totemId}.`;
+    }
+    const clean = String(totemId || '').trim().toUpperCase();
+    if (clean && Array.isArray(referral.allowedTotems) && referral.allowedTotems.length > 0 && !referral.allowedTotems.includes(clean)) {
+      return `Este código não é válido para a máquina ${totemId}.`;
+    }
+    return null;
+  }
+
+  redeemReferral(code, totemId, details = {}) {
+    const referral = this.getReferral(code);
+    if (!referral) return null;
+    const reason = this.referralBlockReason(referral, totemId);
+    if (reason) return { error: 'REFERRAL_NOT_ALLOWED', message: reason };
+
+    referral.currentUsages = (referral.currentUsages || 0) + 1;
+    if (!Array.isArray(referral.redemptions)) referral.redemptions = [];
+    referral.redemptions.push({
+      id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      redeemedAt: new Date().toISOString(),
+      totemId: totemId || details.totemId || null,
+      selectedMode: details.selectedMode || null,
+      orderId: details.orderId || null,
+      discountPercent: referral.discountPercent,
+      discountAppliedInCents: Number(details.discountAppliedInCents) || 0
+    });
+    this.save();
+    return referral;
   }
 
   // `onlyFor` (opcional) restringe aos cupons que aquele usuário gerencia
