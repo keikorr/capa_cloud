@@ -133,6 +133,13 @@ class StoreFacade {
   getSystemSettings() { return this.db.getSystemSettings(); }
   updateSystemSettings(updates) { return this.db.updateSystemSettings(updates); }
 
+  getReferralsList() { return this.db.getReferralsList(); }
+  getReferral(code) { return this.db.getReferral(code); }
+  addReferral(data) { return this.db.addReferral(data); }
+  deleteReferral(code) { return this.db.deleteReferral(code); }
+  redeemReferral(code, totemId, details) { return this.db.redeemReferral(code, totemId, details); }
+  canManageReferral(user, referral) { return this.db.canManageReferral(user, referral); }
+  referralBlockReason(referral, totemId) { return this.db.referralBlockReason(referral, totemId); }
   getCouponsList() { return this.db.getCouponsList(); }
   getCoupon(code) { return this.db.getCoupon(code); }
   addCoupon(data) { return this.db.addCoupon(data); }

@@ -91,6 +91,7 @@
       <button class="nav-tab-btn" data-page="dashboard"><svg class="i" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19V2"/></svg><span>Dashboard</span></button>
       <button class="nav-tab-btn admin-only" data-page="custos" id="tab-custos" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg><span>Custos</span></button>
       <button class="nav-tab-btn" data-page="coupons" id="tab-coupons"><svg class="i" viewBox="0 0 24 24"><path d="M3 8a2 2 0 012-2h14a2 2 0 012 2v2a2 2 0 000 4v2a2 2 0 01-2 2H5a2 2 0 01-2-2v-2a2 2 0 000-4V8z"/><path d="M10 6v12" stroke-dasharray="2 2"/></svg><span>Cupons &amp; Vouchers</span></button>
+      <button class="nav-tab-btn" data-page="referrals" id="tab-referrals"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M18 8v6M15 11h6"/></svg><span>Indicações</span></button>
       <button class="nav-tab-btn admin-only" data-page="cadastros" id="tab-cadastros" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0114 0M17 8h5M19.5 5.5v5"/></svg><span>Cadastros</span></button>
       <button class="nav-tab-btn" data-page="funcionarios" id="tab-funcionarios" style="display:none !important;"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 11l2 2 4-4"/></svg><span>Funcionários</span></button>
     </nav>
@@ -855,6 +856,28 @@
     </div>
   </main>
 
+  <main class="page" id="page-referrals">
+    <div class="cpx-fade-up">
+      <div class="page-head">
+        <div>
+          <h1>Indicações</h1>
+          <p>Cadastre códigos de indicação. O cliente digita o código (ou lê o QR Code) na máquina e cada uso fica registrado para você.</p>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-primary" id="btn-open-new-referral" style="background:var(--brand-yellow); color:var(--on-accent); font-weight:800;">+ Novo código</button>
+        </div>
+      </div>
+      <div class="table-card">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Código</th><th>Indicador</th><th>Desconto</th><th>Usos</th><th>Máquinas</th><th>Status</th><th style="text-align:right;">Ações</th></tr></thead>
+            <tbody id="referrals-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
   <main class="page" id="page-coupons">
     <div class="cpx-fade-up">
       <div class="page-head">
@@ -1118,6 +1141,7 @@
                 <div><label class="field-label">Fase 3 — Exaustão Ozônio (s)</label><input type="number" class="form-control" id="conf-basic-ozone" value="115" required></div>
                 <div><label class="field-label">Fase 4 — Fragrância (s)</label><input type="number" class="form-control" id="conf-basic-frag" value="5" required></div>
               </div>
+              <label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="conf-basic-frag-dry"> Perfume no meio da secagem <span style="color:var(--text-muted);">(o tempo da Fase 4 vira o borrifo na metade da Fase 2)</span></label>
               <div class="plan-total">Tempo total de ciclo: <strong id="lbl-basic-total">360</strong> s (<span id="lbl-basic-min">6</span> min)</div>
             </div>
 
@@ -1137,6 +1161,7 @@
                 <div><label class="field-label">Fase 3 — Exaustão Ozônio (s)</label><input type="number" class="form-control" id="conf-inter-ozone" value="125" required></div>
                 <div><label class="field-label">Fase 4 — Fragrância (s)</label><input type="number" class="form-control" id="conf-inter-frag" value="5" required></div>
               </div>
+              <label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="conf-inter-frag-dry"> Perfume no meio da secagem <span style="color:var(--text-muted);">(o tempo da Fase 4 vira o borrifo na metade da Fase 2)</span></label>
               <div class="plan-total">Tempo total de ciclo: <strong id="lbl-inter-total">420</strong> s (<span id="lbl-inter-min">7</span> min)</div>
             </div>
 
@@ -1156,6 +1181,7 @@
                 <div><label class="field-label">Fase 3 — Exaustão Ozônio (s)</label><input type="number" class="form-control" id="conf-adv-ozone" value="135" required></div>
                 <div><label class="field-label">Fase 4 — Fragrância (s)</label><input type="number" class="form-control" id="conf-adv-frag" value="5" required></div>
               </div>
+              <label class="checkbox-row" style="margin-top:10px;"><input type="checkbox" id="conf-adv-frag-dry"> Perfume no meio da secagem <span style="color:var(--text-muted);">(o tempo da Fase 4 vira o borrifo na metade da Fase 2)</span></label>
               <div class="plan-total">Tempo total de ciclo: <strong id="lbl-adv-total">480</strong> s (<span id="lbl-adv-min">8</span> min)</div>
             </div>
           </div>
@@ -1566,6 +1592,67 @@
   <!-- ============================================================
        MODAL — Cadastro de insumo (catálogo e preço)
        ============================================================ -->
+  <div class="modal-overlay" id="referral-modal">
+    <div class="modal-box compact" style="width:min(480px,100%);">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
+        <h2 id="referral-modal-title">Novo código de indicação</h2>
+        <button class="modal-close" type="button" style="margin-left:auto;" aria-label="Fechar">✕</button>
+      </div>
+      <form id="form-referral" novalidate>
+        <div style="display:grid; gap:14px;">
+          <div>
+            <label class="field-label" for="ref-code">Código *</label>
+            <input class="form-control" id="ref-code" maxlength="30" placeholder="Ex: ANA10" style="font-family:var(--font-num); font-weight:700; text-transform:uppercase;" required>
+          </div>
+          <div>
+            <label class="field-label" for="ref-name">Quem indica *</label>
+            <input class="form-control" id="ref-name" maxlength="60" placeholder="Ex: Ana (Moto Clube)" required>
+          </div>
+          <div class="form-group admin-only">
+            <label class="field-label" for="ref-owner">Código de</label>
+            <select class="form-control" id="ref-owner"></select>
+          </div>
+          <div class="om-grid om-grid-2">
+            <div>
+              <label class="field-label" for="ref-discount">Desconto para quem usa (%)</label>
+              <input type="number" min="0" max="99" class="form-control" id="ref-discount" value="0">
+            </div>
+            <div>
+              <label class="field-label" for="ref-max">Limite de usos (0 = sem limite)</label>
+              <input type="number" min="0" class="form-control" id="ref-max" value="0">
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="ref-totems">Máquinas onde vale</label>
+            <select class="form-control" id="ref-totems" multiple size="4"></select>
+            <p class="sup-hint">Nenhuma selecionada = todas as suas máquinas.</p>
+          </div>
+          <label style="display:flex; gap:8px; align-items:center;"><input type="checkbox" id="ref-active" checked> Código ativo</label>
+        </div>
+        <div class="auth-error-msg om-report-error" id="ref-error" role="alert" style="margin-top:14px;"></div>
+        <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
+          <button type="button" class="btn btn-outline" data-close-modal="referral-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="referral-qr-modal">
+    <div class="modal-box compact" style="width:min(380px,96vw); text-align:center;">
+      <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
+        <h2 id="referral-qr-title">QR Code</h2>
+        <button class="modal-close" type="button" style="margin-left:auto;" aria-label="Fechar">✕</button>
+      </div>
+      <div style="background:#fff; border-radius:12px; padding:16px; display:inline-block;">
+        <img id="referral-qr-img" src="" alt="QR Code da indicação" style="width:220px; height:220px; display:block;">
+      </div>
+      <div style="display:flex; gap:8px; justify-content:center; margin-top:16px;">
+        <button class="btn btn-outline" id="referral-qr-download" type="button">Baixar PNG</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="supply-modal">
     <div class="modal-box compact" style="width:min(480px,100%);">
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
