@@ -140,6 +140,13 @@ class StoreFacade {
   redeemReferral(code, totemId, details) { return this.db.redeemReferral(code, totemId, details); }
   canManageReferral(user, referral) { return this.db.canManageReferral(user, referral); }
   referralBlockReason(referral, totemId) { return this.db.referralBlockReason(referral, totemId); }
+  referralPayoutSummary(opts) { return this.db.referralPayoutSummary(opts); }
+  getReferralPayouts() { return this.db.getReferralPayouts(); }
+  getReferralPayout(id) { return this.db.getReferralPayout(id); }
+  overlappingReferralPayout(opts) { return this.db.overlappingReferralPayout(opts); }
+  createReferralPayout(opts) { return this.db.createReferralPayout(opts); }
+  setReferralPayoutStatus(id, paid, by) { return this.db.setReferralPayoutStatus(id, paid, by); }
+  deleteReferralPayout(id) { return this.db.deleteReferralPayout(id); }
   getCouponsList() { return this.db.getCouponsList(); }
   getCoupon(code) { return this.db.getCoupon(code); }
   addCoupon(data) { return this.db.addCoupon(data); }

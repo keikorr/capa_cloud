@@ -101,7 +101,70 @@ class RelationalDatabase {
     this.seedDefaultCoupons();
     this.seedDefaultSupplies();
     this.seedDefaultCosts();
+    this.seedReferralBatches();
+    this.linkPartnerReferralOwners();
     this.save();
+  }
+
+  // Lotes de códigos de indicação enviados por parceiros (config/seeds/*.json com "codes").
+  // Cada lote entra uma única vez: depois de aplicado, códigos excluídos no painel não voltam.
+  seedReferralBatches() {
+    const dir = path.join(__dirname, '..', 'config', 'seeds');
+    if (!fs.existsSync(dir)) return;
+    const settings = this.tables.systemSettings;
+    if (!Array.isArray(settings.appliedSeeds)) settings.appliedSeeds = [];
+    for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
+      let batch;
+      try { batch = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8')); } catch (_) { continue; }
+      if (!batch?.id || !Array.isArray(batch.codes) || settings.appliedSeeds.includes(batch.id)) continue;
+      const now = new Date().toISOString();
+      let created = 0;
+      for (const item of batch.codes) {
+        const code = String(item.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        if (!code || this.getReferral(code, { exact: true })) continue;
+        this.tables.referrals.push({
+          code,
+          name: String(item.name || '').trim() || code,
+          description: '',
+          partner: batch.partner || null,
+          rewardCents: Number(batch.rewardCents) || 0,
+          discountPercent: Number(batch.discountPercent) || 0,
+          maxUsages: Number(batch.maxUsages) || 0,
+          allowedTotems: null,
+          active: true,
+          currentUsages: 0,
+          redemptions: [],
+          ownerId: null,
+          seedId: batch.id,
+          createdAt: now,
+          updatedAt: now
+        });
+        created++;
+      }
+      settings.appliedSeeds.push(batch.id);
+      console.log(`[DATABASE] Lote de indicações ${batch.id}: ${created} códigos cadastrados (${batch.partner || 'sem parceiro'}).`);
+    }
+  }
+
+  // Códigos de parceiro sem dono passam para a conta do parceiro assim que ela existir
+  // (ex.: códigos "FAN ENERGY" vão para o dono cujo nome/empresa é FAN ENERGY).
+  linkPartnerReferralOwners() {
+    const norm = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const owners = this.tables.users.filter(u => u.role === 'OWNER');
+    const cache = new Map();
+    let changed = 0;
+    for (const r of this.tables.referrals || []) {
+      if (r.ownerId || !r.partner) continue;
+      const key = norm(r.partner);
+      if (!cache.has(key)) {
+        const found = owners.find(u => [u.company_name, u.responsible_name, u.username].some(v => norm(v) === key))
+          || owners.find(u => [u.company_name, u.responsible_name, u.username].some(v => norm(v).includes(key)));
+        cache.set(key, found ? found.id : null);
+      }
+      const ownerId = cache.get(key);
+      if (ownerId) { r.ownerId = ownerId; changed++; }
+    }
+    return changed;
   }
 
   ensureTables() {
@@ -113,6 +176,7 @@ class RelationalDatabase {
     if (!Array.isArray(this.tables.alerts)) this.tables.alerts = [];
     if (!Array.isArray(this.tables.coupons)) this.tables.coupons = [];
     if (!Array.isArray(this.tables.referrals)) this.tables.referrals = [];
+    if (!Array.isArray(this.tables.referralPayouts)) this.tables.referralPayouts = [];
     if (!Array.isArray(this.tables.weeklyRoute)) this.tables.weeklyRoute = [];
     if (!Array.isArray(this.tables.supplies)) this.tables.supplies = [];
     if (!Array.isArray(this.tables.supplyInstalls)) this.tables.supplyInstalls = [];
@@ -308,6 +372,7 @@ class RelationalDatabase {
     };
 
     this.tables.users.push(newUser);
+    this.linkPartnerReferralOwners(); // conta do parceiro (ex.: FAN ENERGY) assume os códigos dele
     this.save();
 
     const { password_hash, ...safeUser } = newUser;
@@ -401,6 +466,7 @@ class RelationalDatabase {
     }
 
     user.updated_at = new Date().toISOString();
+    this.linkPartnerReferralOwners();
     this.save();
 
     const { password_hash, ...safeUser } = user;
@@ -2077,10 +2143,16 @@ class RelationalDatabase {
     }));
   }
 
-  getReferral(code) {
+  getReferral(code, { exact = false } = {}) {
     if (!code) return null;
     const clean = String(code).trim().toUpperCase();
-    return (this.tables.referrals || []).find(r => r.code.toUpperCase() === clean) || null;
+    const list = this.tables.referrals || [];
+    const found = list.find(r => r.code.toUpperCase() === clean);
+    if (found || exact || !/^\d+$/.test(clean)) return found || null;
+    // Códigos numéricos (matrículas): "457" encontra "0457" quando só existe um candidato
+    const bare = clean.replace(/^0+/, '');
+    const matches = list.filter(r => /^\d+$/.test(r.code) && r.code.replace(/^0+/, '') === bare);
+    return matches.length === 1 ? matches[0] : null;
   }
 
   addReferral(data) {
@@ -2102,10 +2174,19 @@ class RelationalDatabase {
     const index = list.findIndex(r => r.code.toUpperCase() === code);
     const existing = index !== -1 ? list[index] : null;
 
+    // Valor que o parceiro paga ao indicador por uso (em centavos); 0 = indicação sem repasse
+    const rawReward = data.rewardCents !== undefined ? Number(data.rewardCents)
+      : data.rewardValue !== undefined ? Math.round(Number(String(data.rewardValue).replace(',', '.')) * 100)
+      : (existing?.rewardCents || 0);
+    const rewardCents = Number.isFinite(rawReward) ? Math.min(100000, Math.max(0, Math.round(rawReward))) : 0;
+    const partner = data.partner !== undefined ? (String(data.partner || '').trim().toUpperCase() || null) : (existing?.partner || null);
+
     const referral = {
       code,
       name: String(data.name || '').trim() || code,
       description: String(data.description || '').trim(),
+      partner,
+      rewardCents,
       discountPercent,
       maxUsages,
       allowedTotems,
@@ -2113,6 +2194,7 @@ class RelationalDatabase {
       currentUsages: existing ? (existing.currentUsages || 0) : 0,
       redemptions: existing && Array.isArray(existing.redemptions) ? existing.redemptions : [],
       ownerId: data.ownerId !== undefined ? (data.ownerId || null) : (existing?.ownerId || null),
+      ...(existing?.seedId ? { seedId: existing.seedId } : {}),
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -2164,10 +2246,108 @@ class RelationalDatabase {
       selectedMode: details.selectedMode || null,
       orderId: details.orderId || null,
       discountPercent: referral.discountPercent,
-      discountAppliedInCents: Number(details.discountAppliedInCents) || 0
+      discountAppliedInCents: Number(details.discountAppliedInCents) || 0,
+      // valor do repasse congelado no momento do uso: mudar o valor depois não altera o passado
+      rewardCents: Number(referral.rewardCents) || 0
     });
     this.save();
     return referral;
+  }
+
+  // ==========================================
+  // REPASSE DE INDICAÇÕES (janelas de pagamento)
+  // ==========================================
+  // Quanto cada indicador tem a receber entre `from` (inclusive) e `to` (exclusive), ISO.
+  // `codes` (opcional) restringe aos códigos que o usuário pode ver; `devnos` às máquinas filtradas.
+  referralPayoutSummary({ from, to, partner = null, codes = null, devnos = null } = {}) {
+    const start = from ? new Date(from) : new Date(0);
+    const end = to ? new Date(to) : new Date(8640000000000000);
+    const wantPartner = partner ? String(partner).trim().toUpperCase() : null;
+    const allowed = codes ? new Set(codes) : null;
+    const machines = devnos ? new Set(devnos.map(d => String(d).toUpperCase())) : null;
+    const items = [];
+    for (const r of this.tables.referrals || []) {
+      if (allowed && !allowed.has(r.code)) continue;
+      if (wantPartner && (r.partner || '') !== wantPartner) continue;
+      let uses = 0;
+      let amountCents = 0;
+      for (const red of r.redemptions || []) {
+        const when = new Date(red.redeemedAt);
+        if (!(when >= start && when < end)) continue;
+        if (machines && red.totemId && !machines.has(String(red.totemId).toUpperCase())) continue;
+        uses++;
+        amountCents += red.rewardCents !== undefined ? (Number(red.rewardCents) || 0) : (Number(r.rewardCents) || 0);
+      }
+      items.push({ code: r.code, name: r.name, partner: r.partner || null, ownerId: r.ownerId || null, rewardCents: Number(r.rewardCents) || 0, active: r.active !== false, uses, amountCents });
+    }
+    items.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name, 'pt-BR'));
+    return {
+      from: start.toISOString(),
+      to: end.toISOString(),
+      partner: wantPartner,
+      items,
+      totalUses: items.reduce((s, i) => s + i.uses, 0),
+      totalCents: items.reduce((s, i) => s + i.amountCents, 0),
+      referrersWithUses: items.filter(i => i.uses > 0).length
+    };
+  }
+
+  getReferralPayouts() {
+    return this.tables.referralPayouts || [];
+  }
+
+  getReferralPayout(id) {
+    return (this.tables.referralPayouts || []).find(p => p.id === id) || null;
+  }
+
+  // Janela já registrada (mesmo parceiro e mesma conta) que se sobrepõe ao período pedido
+  overlappingReferralPayout({ from, to, partner, ownerId }) {
+    const a = new Date(from), b = new Date(to);
+    return (this.tables.referralPayouts || []).find(p =>
+      (p.partner || null) === (partner || null) && (p.ownerId || null) === (ownerId || null) &&
+      new Date(p.from) < b && a < new Date(p.to)) || null;
+  }
+
+  // Congela o resumo do período: o relatório da janela não muda se novos usos chegarem depois
+  createReferralPayout({ from, to, partner, ownerId, codes, label, createdBy }) {
+    const summary = this.referralPayoutSummary({ from, to, partner, codes });
+    const payout = {
+      id: `PAY-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      label: String(label || '').trim() || null,
+      partner: summary.partner,
+      ownerId: ownerId || null,
+      from: summary.from,
+      to: summary.to,
+      status: 'PENDING',
+      items: summary.items.filter(i => i.uses > 0).map(({ code, name, uses, amountCents, rewardCents }) => ({ code, name, uses, amountCents, rewardCents })),
+      totalUses: summary.totalUses,
+      totalCents: summary.totalCents,
+      referrersWithUses: summary.referrersWithUses,
+      createdAt: new Date().toISOString(),
+      createdBy: createdBy || null,
+      paidAt: null,
+      paidBy: null
+    };
+    this.tables.referralPayouts.unshift(payout);
+    this.save();
+    return payout;
+  }
+
+  setReferralPayoutStatus(id, paid, by) {
+    const p = this.getReferralPayout(id);
+    if (!p) return null;
+    p.status = paid ? 'PAID' : 'PENDING';
+    p.paidAt = paid ? new Date().toISOString() : null;
+    p.paidBy = paid ? (by || null) : null;
+    this.save();
+    return p;
+  }
+
+  deleteReferralPayout(id) {
+    const before = this.tables.referralPayouts.length;
+    this.tables.referralPayouts = this.tables.referralPayouts.filter(p => p.id !== id);
+    this.save();
+    return this.tables.referralPayouts.length < before;
   }
 
   // `onlyFor` (opcional) restringe aos cupons que aquele usuário gerencia
