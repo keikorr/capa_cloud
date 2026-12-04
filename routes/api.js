@@ -1282,6 +1282,111 @@ router.delete('/referrals/:code', (req, res) => {
   return res.json({ success: true, message: 'Código de indicação excluído.' });
 });
 
+// --- Repasse de indicações (janelas de pagamento) ---
+// O parceiro (ex.: FAN ENERGY) paga ao indicador um valor fixo por uso do código.
+function payoutScope(user) {
+  const codes = store.getReferralsList().filter(r => store.canManageReferral(user, r)).map(r => r.code);
+  const ownerId = user.role === 'CRPADMIN' ? null : store.couponOwnerIdFor(user);
+  return { codes, ownerId };
+}
+
+function parsePayoutRange(q) {
+  const from = new Date(q.from);
+  const to = new Date(q.to);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return { error: 'Informe o período (início e fim).' };
+  if (to <= from) return { error: 'A data final precisa ser depois da inicial.' };
+  return { from: from.toISOString(), to: to.toISOString() };
+}
+
+function canManagePayout(user, payout) {
+  if (!payout) return false;
+  if (user.role === 'CRPADMIN') return true;
+  return (payout.ownerId || null) === store.couponOwnerIdFor(user);
+}
+
+/**
+ * GET /api/v1/referral-payouts/summary?from=ISO&to=ISO&partner=FAN%20ENERGY
+ * Quanto cada indicador tem a receber no período (from inclusive, to exclusive).
+ */
+router.get('/referral-payouts/summary', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  const range = parsePayoutRange(req.query);
+  if (range.error) return res.status(400).json({ success: false, message: range.error });
+  const { codes } = payoutScope(user);
+  const devnos = req.query.devnos ? String(req.query.devnos).split(',').filter(Boolean) : null;
+  const summary = store.referralPayoutSummary({ ...range, partner: req.query.partner || null, codes, devnos });
+  return res.json({ success: true, data: summary });
+});
+
+/**
+ * GET /api/v1/referral-payouts — janelas de pagamento registradas
+ */
+router.get('/referral-payouts', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  const list = store.getReferralPayouts().filter(p => canManagePayout(user, p));
+  return res.json({ success: true, data: list });
+});
+
+/**
+ * POST /api/v1/referral-payouts { from, to, partner, label }
+ * Registra a janela: congela quanto cada indicador recebe naquele período.
+ */
+router.post('/referral-payouts', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  const range = parsePayoutRange(req.body || {});
+  if (range.error) return res.status(400).json({ success: false, message: range.error });
+  if (new Date(range.from) > new Date()) return res.status(400).json({ success: false, message: 'O período ainda não começou.' });
+  const partner = String(req.body.partner || '').trim().toUpperCase() || null;
+  const { codes, ownerId } = payoutScope(user);
+  const clash = store.overlappingReferralPayout({ ...range, partner, ownerId });
+  if (clash) {
+    const d = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    return res.status(409).json({
+      success: false,
+      message: `Já existe uma janela registrada que cobre parte deste período (${d(clash.from)} a ${d(new Date(clash.to) - 1)}). Ajuste as datas para não pagar a mesma indicação duas vezes.`
+    });
+  }
+  const payout = store.createReferralPayout({
+    ...range, partner, ownerId, codes,
+    label: req.body.label,
+    createdBy: user.responsible_name || user.username
+  });
+  wsManager.broadcastDashboardUpdate();
+  return res.status(201).json({ success: true, message: 'Janela de pagamento registrada.', data: payout });
+});
+
+/**
+ * PATCH /api/v1/referral-payouts/:id { paid: true|false }
+ */
+router.patch('/referral-payouts/:id', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  const payout = store.getReferralPayout(req.params.id);
+  if (!canManagePayout(user, payout)) return res.status(404).json({ success: false, message: 'Janela não encontrada.' });
+  const updated = store.setReferralPayoutStatus(payout.id, Boolean(req.body?.paid), user.responsible_name || user.username);
+  return res.json({ success: true, message: updated.status === 'PAID' ? 'Janela marcada como paga.' : 'Janela voltou para “a pagar”.', data: updated });
+});
+
+/**
+ * DELETE /api/v1/referral-payouts/:id
+ */
+router.delete('/referral-payouts/:id', (req, res) => {
+  const user = requirePanelUser(req, res);
+  if (!user) return;
+  if (denyEmployeeWithout(req, res, 'couponsMaintenance')) return;
+  const payout = store.getReferralPayout(req.params.id);
+  if (!canManagePayout(user, payout)) return res.status(404).json({ success: false, message: 'Janela não encontrada.' });
+  store.deleteReferralPayout(payout.id);
+  return res.json({ success: true, message: 'Janela excluída.' });
+});
+
 /**
  * GET /api/v1/referrals/:code/qrcode.png
  * QR Code com o código (o totem lê no leitor óptico, igual aos cupons)

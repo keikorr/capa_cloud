@@ -4801,31 +4801,75 @@ class CapaxeroDashboard {
       const res = await this.referralRequest('GET', '');
       if (!res.success) return this.showToast(res.message || 'Não foi possível carregar as indicações.', 'err');
       this.referrals = res.data || [];
+      this.fillReferralPartnerSelects();
       this.renderReferrals();
+      this.loadReferralPaySummary();
+      this.loadReferralPayouts();
     } catch (_) {
       this.showToast('Falha na comunicação com o servidor.', 'err');
     }
   }
 
+  referralPartners() {
+    return [...new Set((this.referrals || []).map(r => r.partner).filter(Boolean))].sort();
+  }
+
+  fillReferralPartnerSelects() {
+    const partners = this.referralPartners();
+    const opts = (allLabel) => `<option value="">${allLabel}</option>` + partners.map(p => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
+    const pay = document.getElementById('ref-pay-partner');
+    if (pay) {
+      const keep = this.refPay?.partner ?? (partners.find(p => /\bFAN\b/.test(p)) || '');
+      pay.innerHTML = opts('Todos os parceiros');
+      pay.value = partners.includes(keep) ? keep : '';
+      this.refPay.partner = pay.value;
+    }
+    const filter = document.getElementById('ref-filter-partner');
+    if (filter) {
+      const keep = filter.value;
+      filter.innerHTML = opts('Todos os parceiros') + '<option value="__none__">Sem parceiro</option>';
+      filter.value = keep && (partners.includes(keep) || keep === '__none__') ? keep : '';
+    }
+    const dl = document.getElementById('ref-partner-list');
+    if (dl) dl.innerHTML = partners.map(p => `<option value="${escHtml(p)}"></option>`).join('');
+  }
+
   renderReferrals() {
     const tbody = document.getElementById('referrals-tbody');
     if (!tbody) return;
-    const list = this.referrals || [];
-    if (!list.length) {
+    const all = this.referrals || [];
+    const q = (document.getElementById('ref-search')?.value || '').trim().toLowerCase();
+    const partner = document.getElementById('ref-filter-partner')?.value || '';
+    const list = all.filter(r => {
+      if (partner === '__none__' ? r.partner : partner && r.partner !== partner) return false;
+      return !q || r.code.toLowerCase().includes(q) || String(r.name || '').toLowerCase().includes(q);
+    });
+    const countEl = document.getElementById('referrals-count');
+    if (countEl) countEl.textContent = list.length === all.length ? `${all.length} código(s)` : `${list.length} de ${all.length}`;
+    if (!all.length) {
       tbody.innerHTML = '<tr><td colspan="7" class="sup-empty-cell">Nenhum código ainda. Clique em “+ Novo código” para criar o primeiro.</td></tr>';
+      return;
+    }
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="sup-empty-cell">Nenhum código encontrado com esse filtro.</td></tr>';
       return;
     }
     const admin = this.isAdminUser();
     tbody.innerHTML = list.map(r => {
       const code = escHtml(r.code);
       const usage = r.maxUsages > 0 ? `${r.currentUsages || 0} / ${r.maxUsages}` : `${r.currentUsages || 0}`;
-      const machines = r.allowedTotems?.length ? escHtml(r.allowedTotems.join(', ')) : 'Todas';
+      const machines = r.allowedTotems?.length ? `Máquinas: ${escHtml(r.allowedTotems.join(', '))}` : '';
+      const owner = admin ? (r.ownerName ? `Dono: ${escHtml(r.ownerName)}` : 'Rede (admin)') : '';
+      const sub = [owner, machines].filter(Boolean).join(' · ');
+      const reward = r.rewardCents > 0
+        ? `<div style="font-weight:700; font-variant-numeric:tabular-nums;">${fmtBRL(r.rewardCents / 100)}</div>${r.partner ? `<span class="ref-partner-chip">${escHtml(r.partner)}</span>` : ''}`
+        : (r.partner ? `<span class="ref-partner-chip">${escHtml(r.partner)}</span>` : '—');
       return `<tr>
         <td><span class="coupon-code-pill" data-ref-qr="${code}" title="Ver QR Code">${ICONS.ticket} ${code}</span></td>
-        <td><div style="font-weight:600;">${escHtml(r.name)}</div>${admin ? `<div class="coupon-owner">${r.ownerName ? `Dono: ${escHtml(r.ownerName)}` : 'Rede (admin)'}</div>` : ''}</td>
+        <td><div style="font-weight:600;">${escHtml(r.name)}</div>${sub ? `<div class="coupon-owner">${sub}</div>` : ''}</td>
+        <td>${reward}</td>
         <td>${r.discountPercent ? `${r.discountPercent}%` : '—'}</td>
         <td style="font-variant-numeric:tabular-nums;">${usage}</td>
-        <td class="muted">${machines}</td>
         <td><span class="coupon-status-chip ${r.active === false ? 'exhausted' : 'active'}">${r.active === false ? 'Desativado' : 'Ativo'}</span></td>
         <td style="text-align:right;">
           <div class="coupon-actions-row">
@@ -4847,6 +4891,8 @@ class CapaxeroDashboard {
     document.getElementById('ref-name').value = referral?.name || '';
     document.getElementById('ref-discount').value = referral?.discountPercent ?? 0;
     document.getElementById('ref-max').value = referral?.maxUsages ?? 0;
+    document.getElementById('ref-partner').value = referral?.partner || '';
+    document.getElementById('ref-reward').value = ((referral?.rewardCents || 0) / 100).toFixed(2);
     document.getElementById('ref-active').checked = referral ? referral.active !== false : true;
     document.getElementById('ref-error').style.display = 'none';
 
@@ -4865,10 +4911,296 @@ class CapaxeroDashboard {
     this.openModal('referral-modal');
   }
 
+  // ---------- Pagamento de indicações (janelas) ----------
+  // Período do repasse em datas locais; `to` exclusivo (meia-noite do dia seguinte)
+  referralPayRange(kind) {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    if (kind === 'week') {
+      const monday = new Date(y, m, d - ((now.getDay() + 6) % 7));
+      return { from: monday, to: new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7) };
+    }
+    if (kind === 'month') return { from: new Date(y, m, 1), to: new Date(y, m + 1, 1) };
+    if (kind === 'prevmonth') return { from: new Date(y, m - 1, 1), to: new Date(y, m, 1) };
+    // quinzena: 1–15 ou 16–fim do mês
+    return d <= 15 ? { from: new Date(y, m, 1), to: new Date(y, m, 16) } : { from: new Date(y, m, 16), to: new Date(y, m + 1, 1) };
+  }
+
+  setReferralPayPeriod(kind) {
+    this.refPay.kind = kind;
+    document.querySelectorAll('#ref-pay-period button').forEach(b => b.classList.toggle('active', b.dataset.rp === kind));
+    if (kind !== 'custom') {
+      const { from, to } = this.referralPayRange(kind);
+      this.refPay.from = from;
+      this.refPay.to = to;
+      document.getElementById('ref-pay-from').value = toISODateLocal(from);
+      document.getElementById('ref-pay-to').value = toISODateLocal(new Date(to.getFullYear(), to.getMonth(), to.getDate() - 1));
+    }
+  }
+
+  readReferralPayInputs() {
+    const from = parseISODateLocal(document.getElementById('ref-pay-from').value);
+    const toIncl = parseISODateLocal(document.getElementById('ref-pay-to').value);
+    if (!from || !toIncl || toIncl < from) return null;
+    this.refPay.from = from;
+    this.refPay.to = new Date(toIncl.getFullYear(), toIncl.getMonth(), toIncl.getDate() + 1);
+    return this.refPay;
+  }
+
+  async fetchReferralSummary({ from, to, partner, devnos }) {
+    const qs = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+    if (partner) qs.set('partner', partner);
+    if (devnos) qs.set('devnos', devnos.join(','));
+    const res = await fetch(`/api/v1/referral-payouts/summary?${qs}`, { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
+    if (!res.success) throw new Error(res.message || 'Não foi possível calcular as indicações.');
+    return res.data;
+  }
+
+  async loadReferralPaySummary() {
+    const tbody = document.getElementById('ref-pay-tbody');
+    if (!tbody || !this.readReferralPayInputs()) return;
+    const seq = (this.refPaySeq = (this.refPaySeq || 0) + 1);
+    try {
+      const data = await this.fetchReferralSummary(this.refPay);
+      if (seq !== this.refPaySeq) return; // resposta de um filtro antigo
+      this.refPaySummary = data;
+      document.getElementById('ref-pay-uses').textContent = data.totalUses;
+      document.getElementById('ref-pay-total').textContent = fmtBRL(data.totalCents / 100);
+      document.getElementById('ref-pay-people').textContent = data.referrersWithUses;
+      const rows = data.items.filter(i => i.uses > 0);
+      tbody.innerHTML = rows.length ? rows.map(i => `<tr>
+          <td style="font-family:var(--font-num); font-weight:700;">${escHtml(i.code)}</td>
+          <td>${escHtml(i.name)}${i.partner && !this.refPay.partner ? ` <span class="ref-partner-chip">${escHtml(i.partner)}</span>` : ''}</td>
+          <td style="text-align:right; font-variant-numeric:tabular-nums;">${i.uses}</td>
+          <td style="text-align:right; font-variant-numeric:tabular-nums; font-weight:700;">${fmtBRL(i.amountCents / 100)}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="4" class="sup-empty-cell">Nenhuma indicação usada neste período.</td></tr>';
+    } catch (err) {
+      if (seq === this.refPaySeq) tbody.innerHTML = `<tr><td colspan="4" class="sup-empty-cell">${escHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  async loadReferralPayouts() {
+    try {
+      const res = await fetch('/api/v1/referral-payouts', { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
+      if (!res.success) return;
+      this.referralPayouts = res.data || [];
+      this.renderReferralPayouts();
+    } catch (_) { /* a lista de códigos já avisou se o servidor caiu */ }
+  }
+
+  renderReferralPayouts() {
+    const tbody = document.getElementById('ref-payouts-tbody');
+    if (!tbody) return;
+    const list = this.referralPayouts || [];
+    const pending = list.filter(p => p.status !== 'PAID');
+    document.getElementById('ref-payouts-count').textContent = list.length
+      ? `${list.length} registrada(s) · ${pending.length} a pagar (${fmtBRL(pending.reduce((s, p) => s + p.totalCents, 0) / 100)})`
+      : '0 registradas';
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="sup-empty-cell">Nenhuma janela registrada. Escolha o período acima e clique em “Registrar janela de pagamento”.</td></tr>';
+      return;
+    }
+    const day = (iso) => new Date(iso).toLocaleDateString('pt-BR');
+    tbody.innerHTML = list.map(p => {
+      const id = escHtml(p.id);
+      const paid = p.status === 'PAID';
+      return `<tr>
+        <td><div style="font-weight:600;">${day(p.from)} a ${day(new Date(p.to) - 1)}</div><div class="coupon-owner">${p.label ? escHtml(p.label) + ' · ' : ''}${id}</div></td>
+        <td>${p.partner ? `<span class="ref-partner-chip">${escHtml(p.partner)}</span>` : 'Todos'}</td>
+        <td style="text-align:right; font-variant-numeric:tabular-nums;">${p.totalUses}</td>
+        <td style="text-align:right; font-variant-numeric:tabular-nums; font-weight:700;">${fmtBRL(p.totalCents / 100)}</td>
+        <td>${paid ? `<span class="ref-status-paid">Pago</span><div class="coupon-owner">${day(p.paidAt)}${p.paidBy ? ` · ${escHtml(p.paidBy)}` : ''}</div>` : '<span class="ref-status-pending">A pagar</span>'}</td>
+        <td style="text-align:right;">
+          <div class="coupon-actions-row">
+            <button class="btn-coupon-qr" data-payout-pdf="${id}">PDF</button>
+            <button class="btn-coupon-qr" data-payout-xlsx="${id}">Excel</button>
+            <button class="btn-coupon-edit" data-payout-paid="${id}" data-paid="${paid ? '0' : '1'}">${paid ? 'Desfazer' : 'Marcar paga'}</button>
+            <button class="btn-coupon-delete" data-payout-del="${id}" title="Excluir">${ICONS.trash}</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  // Dados no formato do relatório: prévia do período atual ou janela congelada
+  referralReportData(payout = null) {
+    if (payout) return { from: payout.from, to: payout.to, partner: payout.partner, items: payout.items, totalUses: payout.totalUses, totalCents: payout.totalCents };
+    return this.refPaySummary;
+  }
+
+  openReferralReport(payout = null) {
+    const data = this.referralReportData(payout);
+    if (!data) return this.showToast('Aguarde o cálculo do período.', 'warn');
+    const html = CpxReferralReport.renderHTML(data, {
+      payout,
+      generatedBy: this.currentUser?.responsible_name || this.currentUser?.username,
+      autoPrint: false
+    });
+    const w = window.open('', '_blank');
+    if (!w) return this.showToast('O navegador bloqueou a nova janela. Permita pop-ups para este site.', 'err');
+    w.document.write(html);
+    w.document.close();
+  }
+
+  async downloadReferralSheet(payout = null) {
+    const data = this.referralReportData(payout);
+    if (!data) return this.showToast('Aguarde o cálculo do período.', 'warn');
+    const day = (iso) => new Date(iso).toLocaleDateString('pt-BR');
+    const lastDay = new Date(new Date(data.to) - 1);
+    const partner = data.partner || 'Todos';
+    const slug = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const fileBase = `indicacoes-${slug(partner)}-${toISODateLocal(new Date(data.from))}_a_${toISODateLocal(lastDay)}`;
+    // Janela congelada só guarda quem teve uso; a prévia lista todos os códigos (inclusive zerados)
+    const rows = CpxReferralReport.sortItems(data.items, 'uses');
+    const head = ['Código', 'Indicador', 'Indicações', 'Valor por indicação (R$)', 'Valor a pagar (R$)'];
+    const body = rows.map(i => [i.code, i.name, i.uses, (i.rewardCents || 0) / 100, i.amountCents / 100]);
+    try {
+      const XLSX = await this.loadSheetJS();
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet([head, ...body, ['TOTAL', '', data.totalUses, '', data.totalCents / 100]]);
+      for (let r = 1; r <= body.length + 1; r++) {
+        [3, 4].forEach(c => { const cell = ws[XLSX.utils.encode_cell({ r, c })]; if (cell && cell.t === 'n') cell.z = '"R$" #,##0.00'; });
+      }
+      ws['!cols'] = [{ wch: 10 }, { wch: 34 }, { wch: 12 }, { wch: 22 }, { wch: 18 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Repasse');
+      const resumo = XLSX.utils.aoa_to_sheet([
+        ['Relatório de indicações', partner],
+        ['Período', `${day(data.from)} a ${day(lastDay)}`],
+        ['Situação', payout ? (payout.status === 'PAID' ? `Pago em ${day(payout.paidAt)}` : 'A pagar') : 'Prévia (janela não registrada)'],
+        ...(payout ? [['Janela', payout.id]] : []),
+        ['Indicações', data.totalUses],
+        ['Indicadores com uso', rows.filter(i => i.uses > 0).length],
+        ['Total a pagar (R$)', data.totalCents / 100],
+        ['Gerado em', new Date().toLocaleString('pt-BR')]
+      ]);
+      resumo['!cols'] = [{ wch: 22 }, { wch: 36 }];
+      XLSX.utils.book_append_sheet(wb, resumo, 'Resumo');
+      XLSX.writeFile(wb, `${fileBase}.xlsx`);
+      this.showToast('Planilha de indicações baixada.');
+    } catch (_) {
+      const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const money = (v) => Number(v).toFixed(2).replace('.', ',');
+      const lines = [head.map(cell).join(';'), ...body.map(b => [b[0], b[1], b[2], money(b[3]), money(b[4])].map(cell).join(';')),
+        ['TOTAL', '', data.totalUses, '', money(data.totalCents / 100)].map(cell).join(';')];
+      const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${fileBase}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      this.showToast('Planilha baixada em CSV (abre no Excel).', 'warn');
+    }
+  }
+
+  async registerReferralPayout() {
+    if (!this.readReferralPayInputs()) return this.showToast('Confira as datas do período.', 'warn');
+    const { from, to, partner } = this.refPay;
+    const day = (d) => d.toLocaleDateString('pt-BR');
+    const total = this.refPaySummary ? fmtBRL(this.refPaySummary.totalCents / 100) : '';
+    let msg = `Registrar a janela de pagamento de ${day(from)} a ${day(new Date(to - 1))}${partner ? ` (${partner})` : ''}?\n\nTotal agora: ${total}. Os valores ficam congelados.`;
+    if (to > new Date()) msg += '\n\nAtenção: o período ainda não terminou — indicações feitas depois de agora não entram nesta janela.';
+    if (!confirm(msg)) return;
+    try {
+      const res = await fetch('/api/v1/referral-payouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+        body: JSON.stringify({ from: from.toISOString(), to: to.toISOString(), partner })
+      }).then(r => r.json());
+      this.showToast(res.message || 'Não foi possível registrar.', res.success ? 'ok' : 'err');
+      if (res.success) this.loadReferralPayouts();
+    } catch (_) {
+      this.showToast('Falha na comunicação com o servidor.', 'err');
+    }
+  }
+
+  // Card do dashboard: indicações do período e máquinas filtrados no topo da página
+  async renderDashboardReferrals(start, end, devnos) {
+    const card = document.getElementById('dash-referrals-card');
+    if (!card) return;
+    if (!this.can('couponsMaintenance')) { card.style.display = 'none'; return; }
+    // O dashboard redesenha a cada evento ao vivo: só consulta de novo se o filtro mudou ou após 30 s
+    const key = `${start.getTime()}|${Math.floor(end.getTime() / 60000)}|${devnos.join(',')}`;
+    if (key === this.dashRefKey && Date.now() - (this.dashRefAt || 0) < 30000) return;
+    this.dashRefKey = key;
+    this.dashRefAt = Date.now();
+    const seq = (this.dashRefSeq = (this.dashRefSeq || 0) + 1);
+    let data;
+    try {
+      data = await this.fetchReferralSummary({ from: start, to: end, devnos });
+    } catch (_) { return; }
+    if (seq !== this.dashRefSeq) return;
+    if (!data.items.length) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    document.getElementById('dash-ref-uses').textContent = data.totalUses;
+    document.getElementById('dash-ref-total').textContent = fmtBRL(data.totalCents / 100);
+    document.getElementById('dash-ref-people').textContent = `${data.referrersWithUses} de ${data.items.length}`;
+    const top = data.items.filter(i => i.uses > 0).slice(0, 10);
+    const max = Math.max(...top.map(i => i.uses), 1);
+    document.getElementById('dash-ref-ranking').innerHTML = top.length ? top.map(i => `
+      <div class="ref-rank-row">
+        <div class="top"><span>${escHtml(i.name)}</span><span>${i.uses} · ${fmtBRL(i.amountCents / 100)}</span></div>
+        <div class="bar"><i style="width:${Math.max(6, Math.round(i.uses / max * 100))}%"></i></div>
+        <div class="meta">Código ${escHtml(i.code)}${i.partner ? ` · ${escHtml(i.partner)}` : ''}</div>
+      </div>`).join('')
+      : '<div class="ref-empty">Nenhuma indicação usada no período selecionado.</div>';
+  }
+
   setupReferrals() {
     const page = document.getElementById('page-referrals');
     if (!page) return;
     document.getElementById('btn-open-new-referral').addEventListener('click', () => this.openReferralModal());
+
+    this.refPay = { kind: 'fortnight', partner: undefined, from: null, to: null };
+    this.setReferralPayPeriod('fortnight');
+    document.getElementById('ref-pay-period').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-rp]');
+      if (!b) return;
+      this.setReferralPayPeriod(b.dataset.rp);
+      if (b.dataset.rp === 'custom') document.getElementById('ref-pay-from').focus();
+      else this.loadReferralPaySummary();
+    });
+    ['ref-pay-from', 'ref-pay-to'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+      this.setReferralPayPeriod('custom');
+      this.loadReferralPaySummary();
+    }));
+    document.getElementById('ref-pay-partner').addEventListener('change', (e) => {
+      this.refPay.partner = e.target.value;
+      this.loadReferralPaySummary();
+    });
+    document.getElementById('ref-pay-pdf').addEventListener('click', () => this.openReferralReport());
+    document.getElementById('ref-pay-xlsx').addEventListener('click', () => this.downloadReferralSheet());
+    document.getElementById('ref-pay-register').addEventListener('click', () => this.registerReferralPayout());
+    document.getElementById('ref-search').addEventListener('input', () => this.renderReferrals());
+    document.getElementById('ref-filter-partner').addEventListener('change', () => this.renderReferrals());
+    document.getElementById('dash-referrals-open')?.addEventListener('click', () => this.switchPage('referrals'));
+
+    document.getElementById('ref-payouts-tbody').addEventListener('click', async (e) => {
+      const t = e.target.closest('[data-payout-pdf],[data-payout-xlsx],[data-payout-paid],[data-payout-del]');
+      if (!t) return;
+      const id = t.dataset.payoutPdf || t.dataset.payoutXlsx || t.dataset.payoutPaid || t.dataset.payoutDel;
+      const payout = (this.referralPayouts || []).find(p => p.id === id);
+      if (!payout) return;
+      if (t.dataset.payoutPdf) return this.openReferralReport(payout);
+      if (t.dataset.payoutXlsx) return this.downloadReferralSheet(payout);
+      let res;
+      try {
+        if (t.dataset.payoutPaid) {
+          res = await fetch(`/api/v1/referral-payouts/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+            body: JSON.stringify({ paid: t.dataset.paid === '1' })
+          }).then(r => r.json());
+        } else {
+          if (!confirm('Excluir esta janela de pagamento?\n\nAs indicações do período voltam a poder ser registradas em outra janela.')) return;
+          res = await fetch(`/api/v1/referral-payouts/${encodeURIComponent(id)}`, {
+            method: 'DELETE', headers: { 'Authorization': `Bearer ${this.token}` }
+          }).then(r => r.json());
+        }
+      } catch (_) { res = null; }
+      this.showToast(res?.message || 'Falha na comunicação com o servidor.', res?.success ? 'ok' : 'err');
+      if (res?.success) this.loadReferralPayouts();
+    });
 
     page.addEventListener('click', async (e) => {
       const t = e.target.closest('[data-ref-qr],[data-ref-edit],[data-ref-del]');
@@ -4906,6 +5238,8 @@ class CapaxeroDashboard {
         name: document.getElementById('ref-name').value.trim(),
         discountPercent: Number(document.getElementById('ref-discount').value) || 0,
         maxUsages: Number(document.getElementById('ref-max').value) || 0,
+        partner: document.getElementById('ref-partner').value.trim(),
+        rewardCents: Math.round((Number(document.getElementById('ref-reward').value) || 0) * 100),
         active: document.getElementById('ref-active').checked,
         allowedTotems: [...document.getElementById('ref-totems').selectedOptions].map(o => o.value)
       };
@@ -5108,6 +5442,7 @@ class CapaxeroDashboard {
     const { start, end } = this.getDashboardDateRange();
     const filteredStations = this.getFilteredStations();
     const filteredDevnos = new Set(filteredStations.map(s => s.devno));
+    this.renderDashboardReferrals(start, end, [...filteredDevnos]);
     const txsPeriod = (this.transactions || []).filter(t => {
       if (t.status && t.status !== 'APPROVED') return false;
       if (!filteredDevnos.has(t.devno)) return false;

@@ -1,0 +1,850 @@
+{
+  "id": "fan-referrals-2026-12-04",
+  "source": "FAN_Codigos_Cadastro_Sistema_04-12-2026.xlsx",
+  "partner": "FAN ENERGY",
+  "rewardCents": 100,
+  "discountPercent": 0,
+  "maxUsages": 0,
+  "codes": [
+    {
+      "code": "0457",
+      "name": "Victor Walter Torquato da Silv"
+    },
+    {
+      "code": "0459",
+      "name": "Pedro Paulo de Lima"
+    },
+    {
+      "code": "04601",
+      "name": "Antonio Eudes Galdino da Silva"
+    },
+    {
+      "code": "04602",
+      "name": "Ademilson Fernandes Olegario"
+    },
+    {
+      "code": "0461",
+      "name": "Gilvan Gregorio da Silva"
+    },
+    {
+      "code": "0472",
+      "name": "Ricardo da Fonseca Ferreira"
+    },
+    {
+      "code": "0481",
+      "name": "Rodrigo Nilo Costa Oliveira"
+    },
+    {
+      "code": "0488",
+      "name": "Cleyton Aquino de Brito"
+    },
+    {
+      "code": "0492",
+      "name": "Jose Pereira Neto"
+    },
+    {
+      "code": "0494",
+      "name": "Jeovagner Nogueira de Sousa"
+    },
+    {
+      "code": "0514",
+      "name": "Magno Fabiano da Silva"
+    },
+    {
+      "code": "0521",
+      "name": "Raimundo Azevedo Filho"
+    },
+    {
+      "code": "0522",
+      "name": "Joao Emanuel Ferreira"
+    },
+    {
+      "code": "0530",
+      "name": "Alcimar Pereira da Silva"
+    },
+    {
+      "code": "0531",
+      "name": "Joao Lucas Lima"
+    },
+    {
+      "code": "0532",
+      "name": "Ivan de Medeiros Fernandes"
+    },
+    {
+      "code": "0535",
+      "name": "Clevanildo Oliveira de Assis"
+    },
+    {
+      "code": "0536",
+      "name": "Jailson Soares Ulisses"
+    },
+    {
+      "code": "0549",
+      "name": "Fernando Antonio Neri de Lira"
+    },
+    {
+      "code": "0562",
+      "name": "Francisco Roberto Dias da Silv"
+    },
+    {
+      "code": "0563",
+      "name": "Jose Erinaldo Cristino"
+    },
+    {
+      "code": "0589",
+      "name": "Antonio Elijackson Freitas de"
+    },
+    {
+      "code": "0590",
+      "name": "Roberto Barboza da Silva Junio"
+    },
+    {
+      "code": "0629",
+      "name": "Alex Dias de Oliveira"
+    },
+    {
+      "code": "0661",
+      "name": "Arthur Mendes Lima"
+    },
+    {
+      "code": "0669",
+      "name": "Emanoel Walfredo Gomes da Silv"
+    },
+    {
+      "code": "0674",
+      "name": "Francisco das Chagas Rodrigues"
+    },
+    {
+      "code": "0679",
+      "name": "David de Azevedo Bastos"
+    },
+    {
+      "code": "0707",
+      "name": "Jaeverson Cleyson Neres Santia"
+    },
+    {
+      "code": "0709",
+      "name": "Eduardo Martins de Lima"
+    },
+    {
+      "code": "0712",
+      "name": "Leonardo Farias Freire"
+    },
+    {
+      "code": "0719",
+      "name": "Matheus Henrique da S Morais"
+    },
+    {
+      "code": "0732",
+      "name": "Auricesar de Sousa Costa Silve"
+    },
+    {
+      "code": "0754",
+      "name": "Victor Vinicius Martins de Sou"
+    },
+    {
+      "code": "0767",
+      "name": "Janderson da Costa Tomaz"
+    },
+    {
+      "code": "0797",
+      "name": "Joao Paulo de Freitas Castro"
+    },
+    {
+      "code": "0798",
+      "name": "Marcos Antonio de Oliveira"
+    },
+    {
+      "code": "0812",
+      "name": "Jose Carlos de Souza"
+    },
+    {
+      "code": "0814",
+      "name": "Israel Rodrigo Lopes da Costa"
+    },
+    {
+      "code": "0819",
+      "name": "Gideao Wylleniudo Mendonca Gon"
+    },
+    {
+      "code": "0830",
+      "name": "Eduardo Daniel de Lima"
+    },
+    {
+      "code": "0831",
+      "name": "Raimundo Joaquim de Lima Neto"
+    },
+    {
+      "code": "0843",
+      "name": "Gilckson Elanho de Souza Olive"
+    },
+    {
+      "code": "0855",
+      "name": "Erivanaldo de Oliveira"
+    },
+    {
+      "code": "0865",
+      "name": "Woceman de Morais Bercemiro"
+    },
+    {
+      "code": "0868",
+      "name": "Moises Lucas Souza de Oliveira"
+    },
+    {
+      "code": "0875",
+      "name": "Djailson Matias de Sousa"
+    },
+    {
+      "code": "0880",
+      "name": "Janaina Berto dos Reis"
+    },
+    {
+      "code": "0881",
+      "name": "Jario Bezerra da Silva"
+    },
+    {
+      "code": "0883",
+      "name": "Cirineudo Cunha de Paiva"
+    },
+    {
+      "code": "0885",
+      "name": "Silvio Costa Filho"
+    },
+    {
+      "code": "0886",
+      "name": "Valdenildo Alves da Silva"
+    },
+    {
+      "code": "0903",
+      "name": "Iago Caio Carvalho de Jesus"
+    },
+    {
+      "code": "0904",
+      "name": "Eridson de Jesus Silva Junior"
+    },
+    {
+      "code": "0916",
+      "name": "Marcos Vinicius da Silva de Ol"
+    },
+    {
+      "code": "0939",
+      "name": "Wilson Lopes da Silva"
+    },
+    {
+      "code": "0943",
+      "name": "Felipe Bruno Ferreira de Arauj"
+    },
+    {
+      "code": "0961",
+      "name": "Ewerton Jalisson de Aquino Sou"
+    },
+    {
+      "code": "0965",
+      "name": "Joseilton de Melo Silva"
+    },
+    {
+      "code": "0969",
+      "name": "Saulo Yure Rodrigues Soares"
+    },
+    {
+      "code": "0970",
+      "name": "Carlos Rafael Gomes da Silva"
+    },
+    {
+      "code": "0971",
+      "name": "Victor Germany Mendonca da Sil"
+    },
+    {
+      "code": "0976",
+      "name": "Marcio Roberto de Andrade Filh"
+    },
+    {
+      "code": "0978",
+      "name": "Denilson de Lima Silva"
+    },
+    {
+      "code": "0979",
+      "name": "Paulo Neto Aciole Bezerra"
+    },
+    {
+      "code": "0996",
+      "name": "Manoel Laurino Soriano Neto"
+    },
+    {
+      "code": "0997",
+      "name": "Rodrigo Vitor de Albuquerque S"
+    },
+    {
+      "code": "0998",
+      "name": "Francisco Evandro Lopes Piment"
+    },
+    {
+      "code": "1003",
+      "name": "Rodrigo Linhares Olinto"
+    },
+    {
+      "code": "1010",
+      "name": "Kevin Felipe de Oliveira Gomes"
+    },
+    {
+      "code": "1011",
+      "name": "Marcos Vinicius Morais de Alme"
+    },
+    {
+      "code": "1013",
+      "name": "Jose Aldo de Paiva Costa"
+    },
+    {
+      "code": "1019",
+      "name": "Jadson Luiz da Silva Alves"
+    },
+    {
+      "code": "1020",
+      "name": "Antonio Onecino de Aquino Neto"
+    },
+    {
+      "code": "1022",
+      "name": "Francisco Ubaldino Lima Filho"
+    },
+    {
+      "code": "1025",
+      "name": "Francisco Alves da Silva"
+    },
+    {
+      "code": "1034",
+      "name": "Matheus Lucas da Silva Vieira"
+    },
+    {
+      "code": "1036",
+      "name": "Marcos Vinicius da Silva Teixe"
+    },
+    {
+      "code": "1040",
+      "name": "Luiz Fernando Idalino da Silva"
+    },
+    {
+      "code": "1042",
+      "name": "Thauan Gabriel Ferreira de Lim"
+    },
+    {
+      "code": "1051",
+      "name": "Mateus Menezes Pereira Tavares"
+    },
+    {
+      "code": "1053",
+      "name": "Paulo Sthewo Pio do Nascimento"
+    },
+    {
+      "code": "1054",
+      "name": "Israel Fernandes Maia Inacio"
+    },
+    {
+      "code": "1055",
+      "name": "Danny Vingren de Melo Macario"
+    },
+    {
+      "code": "1065",
+      "name": "Ramon Kaio Alves da Silva"
+    },
+    {
+      "code": "1067",
+      "name": "Gustavo Gabriel Neris"
+    },
+    {
+      "code": "1074",
+      "name": "Gabriel Henrique Bento de Lima"
+    },
+    {
+      "code": "1077",
+      "name": "Lucas Matheus Gois da Silva"
+    },
+    {
+      "code": "1084",
+      "name": "Daniel Jhonatan Damascena Quei"
+    },
+    {
+      "code": "1087",
+      "name": "Italo Igor Vitor de Sousa"
+    },
+    {
+      "code": "1092",
+      "name": "Valdemir de Freitas Rocha"
+    },
+    {
+      "code": "1093",
+      "name": "Igor Jadson Dantas Barbosa"
+    },
+    {
+      "code": "1094",
+      "name": "Joao Victor de Almeida Ferreir"
+    },
+    {
+      "code": "1101",
+      "name": "Andre Claudio Moura da Silva"
+    },
+    {
+      "code": "1104",
+      "name": "Paulo Sergio Barros Pontes"
+    },
+    {
+      "code": "1111",
+      "name": "Sebastiao Meira da Silva Neto"
+    },
+    {
+      "code": "1120",
+      "name": "Juan Pablo da Silva Fernandes"
+    },
+    {
+      "code": "1127",
+      "name": "Demis Moura Araujo"
+    },
+    {
+      "code": "1128",
+      "name": "Anderson Viana Marculino"
+    },
+    {
+      "code": "1130",
+      "name": "Edmo de Paiva Lima"
+    },
+    {
+      "code": "1140",
+      "name": "Robson Gabriel Domingos de Mor"
+    },
+    {
+      "code": "1145",
+      "name": "Giulliano Silva Lima Freire"
+    },
+    {
+      "code": "1146",
+      "name": "Francisco Mizael Freitas da Si"
+    },
+    {
+      "code": "1154",
+      "name": "Antonio Gabriel de Paula Nogue"
+    },
+    {
+      "code": "1157",
+      "name": "Maxwell Bezerra Veras"
+    },
+    {
+      "code": "1159",
+      "name": "Francisco Ruan Ribeiro Canuto"
+    },
+    {
+      "code": "1161",
+      "name": "Francisco Ruthllo Soares Caval"
+    },
+    {
+      "code": "1164",
+      "name": "Francisco Klebson do Nasciment"
+    },
+    {
+      "code": "1166",
+      "name": "Alessandro de Sousa Mendes"
+    },
+    {
+      "code": "1168",
+      "name": "Carlos Andre da Silva Lima"
+    },
+    {
+      "code": "1169",
+      "name": "Joao Lucas de Nazare"
+    },
+    {
+      "code": "1173",
+      "name": "Didiclei Vilas Boas de Souza"
+    },
+    {
+      "code": "1177",
+      "name": "Waldenixon de Freitas Dantas"
+    },
+    {
+      "code": "1180",
+      "name": "Bruno Derick Dias de Lima"
+    },
+    {
+      "code": "1181",
+      "name": "Antonio David Lima de Paiva"
+    },
+    {
+      "code": "1182",
+      "name": "Muriaquitan Alves Nunes"
+    },
+    {
+      "code": "1183",
+      "name": "Akson Pereira de Oliveira Juni"
+    },
+    {
+      "code": "1191",
+      "name": "Jean Kennedy Pereira do Vale"
+    },
+    {
+      "code": "1192",
+      "name": "Robson Antonio Azevedo das Cha"
+    },
+    {
+      "code": "1195",
+      "name": "Jose Carlos de Santana Camara"
+    },
+    {
+      "code": "1200",
+      "name": "Elayne Theresa Gomes Santos"
+    },
+    {
+      "code": "1201",
+      "name": "Maria Paulina da Silva"
+    },
+    {
+      "code": "1202",
+      "name": "Sebastiao Janio Martins da Luz"
+    },
+    {
+      "code": "1203",
+      "name": "Luciano Victor Gomes Ferreira"
+    },
+    {
+      "code": "1204",
+      "name": "Cleverson Fernandes de Queiroz"
+    },
+    {
+      "code": "1205",
+      "name": "Djanicy Rosana da Silva"
+    },
+    {
+      "code": "1206",
+      "name": "Wisley Rodrigo Gurgel Batista"
+    },
+    {
+      "code": "1207",
+      "name": "Rosangela Maria da Silva Corde"
+    },
+    {
+      "code": "1209",
+      "name": "Maria Graziely Torres da Silva"
+    },
+    {
+      "code": "1210",
+      "name": "Joao Fellipy Garcia da Silva"
+    },
+    {
+      "code": "1214",
+      "name": "Naelson Francisco de Souza"
+    },
+    {
+      "code": "1215",
+      "name": "Cecilio Kellyto da Silva"
+    },
+    {
+      "code": "1216",
+      "name": "Joao Victor Alexandre de Assis"
+    },
+    {
+      "code": "1217",
+      "name": "Francisco de Assis Marques Bez"
+    },
+    {
+      "code": "1219",
+      "name": "Jose Alexandre Fernandes"
+    },
+    {
+      "code": "1220",
+      "name": "Samuel Victor da Silva"
+    },
+    {
+      "code": "1221",
+      "name": "Valdenir Jose da Silva"
+    },
+    {
+      "code": "1223",
+      "name": "Severina Gomes de Souza"
+    },
+    {
+      "code": "1224",
+      "name": "Edilson de Melo Gois"
+    },
+    {
+      "code": "1225",
+      "name": "Lucimarco Pereira da Silva"
+    },
+    {
+      "code": "1226",
+      "name": "Claudionor Simoes de Morais"
+    },
+    {
+      "code": "1227",
+      "name": "Leonildo Epifanio Pereira da S"
+    },
+    {
+      "code": "1228",
+      "name": "Isac Rodrigues de Sousa Lopes"
+    },
+    {
+      "code": "1229",
+      "name": "Cicero Joseelio de Melo Tomaz"
+    },
+    {
+      "code": "1231",
+      "name": "Ezequiel Ananias dos Santos"
+    },
+    {
+      "code": "1234",
+      "name": "Kaue Marques de Barros Nascime"
+    },
+    {
+      "code": "1235",
+      "name": "Cicero Romario Cariri de Arauj"
+    },
+    {
+      "code": "1236",
+      "name": "Jhonatan Souza de Carvalho"
+    },
+    {
+      "code": "1237",
+      "name": "Jhonatan Fabio da Silva Lucas"
+    },
+    {
+      "code": "1238",
+      "name": "Eudes Rodrigues de Assis Filho"
+    },
+    {
+      "code": "1241",
+      "name": "Jefferson da Costa Ferreira"
+    },
+    {
+      "code": "1242",
+      "name": "Erivan Siqueira da Silva"
+    },
+    {
+      "code": "1243",
+      "name": "Juan Gabriel da Silva Lima"
+    },
+    {
+      "code": "1244",
+      "name": "Rayslan Mikael de Lima Santos"
+    },
+    {
+      "code": "1246",
+      "name": "Joao Carlos Juliao da Silva Ju"
+    },
+    {
+      "code": "1247",
+      "name": "Maycon Augusto Rodrigues Honor"
+    },
+    {
+      "code": "1251",
+      "name": "Luiz Gustavo Lopes de Aquino"
+    },
+    {
+      "code": "1252",
+      "name": "Gustavo Farias Correia"
+    },
+    {
+      "code": "1253",
+      "name": "Luzitania Vieira da Silva"
+    },
+    {
+      "code": "1254",
+      "name": "Juliana Mikaele Hortencio da S"
+    },
+    {
+      "code": "1257",
+      "name": "Joel Clemente da Silva"
+    },
+    {
+      "code": "1258",
+      "name": "Satiro Eulanio Pequeno Fernand"
+    },
+    {
+      "code": "1259",
+      "name": "Elano Paulo Domingos"
+    },
+    {
+      "code": "1260",
+      "name": "Fred Rodrigues do Nascimento"
+    },
+    {
+      "code": "1261",
+      "name": "Luan Diogenes de Moura Santos"
+    },
+    {
+      "code": "1263",
+      "name": "Maria Eliane Alves"
+    },
+    {
+      "code": "1264",
+      "name": "Joao Pedro de Araujo Costa"
+    },
+    {
+      "code": "1267",
+      "name": "Pedro Henrique da Silva Almeid"
+    },
+    {
+      "code": "1268",
+      "name": "Antonio Marcio de Freitas San"
+    },
+    {
+      "code": "1269",
+      "name": "Jose Maria Cunha"
+    },
+    {
+      "code": "1270",
+      "name": "Wilo Laurentino de Araujo"
+    },
+    {
+      "code": "1271",
+      "name": "Erinaldo Barbosa Almeida"
+    },
+    {
+      "code": "1272",
+      "name": "Antonio Jose Rocha Barreto"
+    },
+    {
+      "code": "1273",
+      "name": "Tiago Costa Ximenes"
+    },
+    {
+      "code": "1274",
+      "name": "Paulo Victor de Andrade Olivei"
+    },
+    {
+      "code": "1275",
+      "name": "Diego Souza Serra"
+    },
+    {
+      "code": "1276",
+      "name": "Cleonilson Cardoso Gomes"
+    },
+    {
+      "code": "1277",
+      "name": "Aleffi Rodrigo Freire da Silva"
+    },
+    {
+      "code": "1278",
+      "name": "Maria Samara Alves dos Santos"
+    },
+    {
+      "code": "1279",
+      "name": "Damiao Ailton dos Santos"
+    },
+    {
+      "code": "1280",
+      "name": "Luanir Vieira da Silva"
+    },
+    {
+      "code": "1281",
+      "name": "Renan Teixeira Feittoza"
+    },
+    {
+      "code": "1283",
+      "name": "Benedito Antonio Silva"
+    },
+    {
+      "code": "1284",
+      "name": "Uriel Pereira Gomes dos Santos"
+    },
+    {
+      "code": "1285",
+      "name": "Murilo Victor Oliveira de Arau"
+    },
+    {
+      "code": "1286",
+      "name": "Rian Kaique de Andrade Pinto"
+    },
+    {
+      "code": "1287",
+      "name": "Fernando de Araujo dos Santos"
+    },
+    {
+      "code": "1289",
+      "name": "Jose Renato Marques de Lima"
+    },
+    {
+      "code": "1290",
+      "name": "Luiz Felipe Conceicao da Silva"
+    },
+    {
+      "code": "1292",
+      "name": "Antonio Cordeiro Neto"
+    },
+    {
+      "code": "1293",
+      "name": "Lauri Silveira da Silva Segund"
+    },
+    {
+      "code": "1294",
+      "name": "Francisco Airton de Oliveira"
+    },
+    {
+      "code": "1295",
+      "name": "Isaac de Lima Gois"
+    },
+    {
+      "code": "1296",
+      "name": "Flavio Sabino da Silva Filho"
+    },
+    {
+      "code": "1297",
+      "name": "Joao Batista Soares de Sousa"
+    },
+    {
+      "code": "1298",
+      "name": "Fabricio Victor Holanda Leao"
+    },
+    {
+      "code": "1299",
+      "name": "Gabriel Anderson dos Santos Mo"
+    },
+    {
+      "code": "1302",
+      "name": "Lucas Fonseca Lima"
+    },
+    {
+      "code": "1305",
+      "name": "Anderson Fabiano Borges Pereir"
+    },
+    {
+      "code": "1306",
+      "name": "Kaue Soares Ferreira Batista"
+    },
+    {
+      "code": "1308",
+      "name": "Gabriel Lira Rodrigues de Sous"
+    },
+    {
+      "code": "1309",
+      "name": "Lucas Gabriel Fernandes Gomes"
+    },
+    {
+      "code": "1310",
+      "name": "Joao de Deus Bezerra da Rocha"
+    },
+    {
+      "code": "1312",
+      "name": "Edson Rafael Elias da Silva"
+    },
+    {
+      "code": "1315",
+      "name": "Joao Maria de Sousa"
+    },
+    {
+      "code": "1316",
+      "name": "Reverson Fernandes do Vale Fil"
+    },
+    {
+      "code": "1317",
+      "name": "Gilmar Antunes de Lima Junior"
+    },
+    {
+      "code": "1318",
+      "name": "Davidson Carlos Ferreira de Me"
+    },
+    {
+      "code": "1319",
+      "name": "Victor Emanuel Varela de Olive"
+    },
+    {
+      "code": "1320",
+      "name": "Eduardo Pereira Nunes Neto"
+    }
+  ]
+}

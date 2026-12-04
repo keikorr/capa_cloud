@@ -1679,3 +1679,34 @@ body.is-employee .sup-owner-only { display: none !important; }
   .navbar::after { background: var(--bg); }
   .profile-menu, .toast-msg, .auth-card { background: var(--elevated) !important; }
 }
+
+/* ============================================================
+   Indicações — pagamento por indicador (dashboard e aba Indicações)
+   ============================================================ */
+.btn-sm { padding: 6px 12px; font-size: 12px; border-radius: 9px; }
+.ref-sub { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); max-width: 640px; }
+.ref-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.ref-kpis > div { padding: 12px 14px; border-radius: 12px; background: rgba(var(--ink-rgb), .04); border: 1px solid var(--separator); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ref-kpis span { font-size: 11.5px; color: var(--text-muted); }
+.ref-kpis strong { font-family: var(--font-num); font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.ref-pay-controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-top: 16px; }
+.ref-field { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--text-muted); }
+.ref-field .form-control { width: auto; min-width: 170px; padding: 7px 12px; font-size: 12.5px; }
+.ref-pay-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.ref-ranking { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; margin-top: 18px; }
+.ref-rank-row .top { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin-bottom: 5px; }
+.ref-rank-row .top span:first-child { color: var(--text-soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-rank-row .top span:last-child { font-family: var(--font-num); font-weight: 700; color: var(--accent-text); white-space: nowrap; }
+.ref-rank-row .bar { height: 7px; border-radius: 999px; background: rgba(var(--ink-rgb), .07); overflow: hidden; }
+.ref-rank-row .bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--blue) 55%, transparent), var(--blue)); }
+.ref-rank-row .meta { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+.ref-partner-chip { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; padding: 2px 8px; border-radius: 999px; background: rgba(var(--blue-rgb, 0, 113, 227), .12); color: var(--blue); }
+.ref-status-paid { color: var(--green); font-weight: 700; }
+.ref-status-pending { color: var(--orange); font-weight: 700; }
+.ref-empty { color: var(--text-muted); font-size: 12.5px; padding: 12px; text-align: center; grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .ref-kpis { grid-template-columns: 1fr; }
+  .ref-ranking { grid-template-columns: 1fr; }
+}
+.ref-partner-chip { white-space: nowrap; }
+.ref-pay-card .data-table { min-width: 480px; }

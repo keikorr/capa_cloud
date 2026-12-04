@@ -520,6 +520,20 @@
         </div>
       </div>
 
+      <!-- Indicações no período (repasse por indicador) -->
+      <div class="chart-card ref-dash-card" id="dash-referrals-card" style="display:none; margin-bottom:18px;">
+        <div class="chart-head">
+          <h2>Indicações no período</h2>
+          <button class="btn btn-outline btn-sm" type="button" id="dash-referrals-open">Pagamentos de indicação →</button>
+        </div>
+        <div class="ref-kpis">
+          <div><span>Indicações</span><strong id="dash-ref-uses">0</strong></div>
+          <div><span>A repassar</span><strong id="dash-ref-total" style="color:var(--green);">R$ 0,00</strong></div>
+          <div><span>Indicadores com uso</span><strong id="dash-ref-people">0</strong></div>
+        </div>
+        <div id="dash-ref-ranking" class="ref-ranking"></div>
+      </div>
+
       <!-- Ciclos por Plano & Formas de Pagamento -->
       <div class="dash-two-col" style="margin-bottom:18px;">
         <div class="chart-card">
@@ -867,10 +881,76 @@
           <button class="btn btn-primary" id="btn-open-new-referral" style="background:var(--brand-yellow); color:var(--on-accent); font-weight:800;">+ Novo código</button>
         </div>
       </div>
-      <div class="table-card">
+
+      <!-- Pagamento de indicações: quanto repassar a cada indicador num período -->
+      <section class="chart-card ref-pay-card" style="margin-bottom:18px;">
+        <div class="chart-head" style="align-items:flex-start;">
+          <div>
+            <h2>Pagamento de indicações</h2>
+            <p class="ref-sub">Escolha o período para ver quanto repassar a cada indicador. Registre a janela para congelar os valores e controlar o que já foi pago.</p>
+          </div>
+        </div>
+        <div class="ref-pay-controls">
+          <label class="ref-field">
+            <span>Parceiro</span>
+            <select class="form-control" id="ref-pay-partner"></select>
+          </label>
+          <div class="segmented" id="ref-pay-period">
+            <button type="button" data-rp="week">Semana</button>
+            <button type="button" data-rp="fortnight" class="active">Quinzena</button>
+            <button type="button" data-rp="month">Mês</button>
+            <button type="button" data-rp="prevmonth">Mês anterior</button>
+            <button type="button" data-rp="custom">Período</button>
+          </div>
+          <div class="date-range" role="group" aria-label="Período do pagamento">
+            <label class="date-range-field"><span>De</span><input type="date" id="ref-pay-from" aria-label="Data inicial"></label>
+            <span class="date-range-sep" aria-hidden="true">–</span>
+            <label class="date-range-field"><span>Até</span><input type="date" id="ref-pay-to" aria-label="Data final"></label>
+          </div>
+        </div>
+        <div class="ref-kpis">
+          <div><span>Indicações no período</span><strong id="ref-pay-uses">0</strong></div>
+          <div><span>Total a pagar</span><strong id="ref-pay-total" style="color:var(--green);">R$ 0,00</strong></div>
+          <div><span>Indicadores a receber</span><strong id="ref-pay-people">0</strong></div>
+        </div>
+        <div class="ref-pay-actions">
+          <button class="btn btn-primary" type="button" id="ref-pay-pdf"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg> Relatório (PDF)</button>
+          <button class="btn btn-outline" type="button" id="ref-pay-xlsx">Planilha (Excel)</button>
+          <button class="btn btn-outline" type="button" id="ref-pay-register">Registrar janela de pagamento</button>
+        </div>
+        <div class="table-scroll" style="margin-top:14px; max-height:340px;">
+          <table class="data-table">
+            <thead><tr><th>Código</th><th>Indicador</th><th style="text-align:right;">Indicações</th><th style="text-align:right;">A pagar</th></tr></thead>
+            <tbody id="ref-pay-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="table-card" style="margin-bottom:18px;">
+        <div class="table-card-head">
+          <h2>Janelas de pagamento</h2>
+          <span class="count" id="ref-payouts-count">0 registradas</span>
+        </div>
         <div class="table-scroll">
           <table class="data-table">
-            <thead><tr><th>Código</th><th>Indicador</th><th>Desconto</th><th>Usos</th><th>Máquinas</th><th>Status</th><th style="text-align:right;">Ações</th></tr></thead>
+            <thead><tr><th>Período</th><th>Parceiro</th><th style="text-align:right;">Indicações</th><th style="text-align:right;">Total</th><th>Status</th><th style="text-align:right;">Ações</th></tr></thead>
+            <tbody id="ref-payouts-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-card-head" style="flex-wrap:wrap; gap:10px;">
+          <h2>Códigos</h2>
+          <span class="count" id="referrals-count"></span>
+          <div style="display:flex; gap:8px; margin-left:auto; flex-wrap:wrap;">
+            <select class="form-control" id="ref-filter-partner" style="width:auto; min-width:150px; padding:7px 12px; font-size:12.5px;"></select>
+            <input class="form-control" id="ref-search" type="search" placeholder="Buscar código ou nome" style="width:220px; padding:7px 12px; font-size:12.5px;">
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Código</th><th>Indicador</th><th>Repasse</th><th>Desconto</th><th>Usos</th><th>Status</th><th style="text-align:right;">Ações</th></tr></thead>
             <tbody id="referrals-tbody"></tbody>
           </table>
         </div>
@@ -1611,6 +1691,17 @@
           <div class="form-group admin-only">
             <label class="field-label" for="ref-owner">Código de</label>
             <select class="form-control" id="ref-owner"></select>
+          </div>
+          <div class="om-grid om-grid-2">
+            <div>
+              <label class="field-label" for="ref-partner">Parceiro que paga</label>
+              <input class="form-control" id="ref-partner" maxlength="40" list="ref-partner-list" placeholder="Ex: FAN ENERGY" style="text-transform:uppercase;">
+              <datalist id="ref-partner-list"></datalist>
+            </div>
+            <div>
+              <label class="field-label" for="ref-reward">Valor por indicação (R$)</label>
+              <input type="number" min="0" step="0.01" class="form-control" id="ref-reward" value="0">
+            </div>
           </div>
           <div class="om-grid om-grid-2">
             <div>
@@ -2540,6 +2631,7 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="js/reports.js"></script>
+  <script src="js/referralReport.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
