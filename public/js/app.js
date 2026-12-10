@@ -285,6 +285,7 @@ class CapaxeroDashboard {
             localStorage.setItem('cpx_token', this.token);
             this.hideAuthScreen();
             this.updateUserUI();
+            this.openStartPage();
             this.fetchBackendData();
             this.connectWebSocket();
             this.showToast(`Olá, ${this.currentUser.responsible_name || this.currentUser.username}!`);
@@ -333,10 +334,12 @@ class CapaxeroDashboard {
         headers: { 'Authorization': `Bearer ${this.token}` }
       }).then(r => r.json());
 
-      if (res.success && res.data?.user) {
-        this.currentUser = res.data.user;
+      const me = res.data?.user || res.data;
+      if (res.success && me?.id) {
+        this.currentUser = me;
         this.hideAuthScreen();
         this.updateUserUI();
+        this.openStartPage();
         this.fetchBackendData();
         this.connectWebSocket();
       } else {
@@ -352,6 +355,354 @@ class CapaxeroDashboard {
     }
   }
 
+  /* ============================================================
+     Sessão, preferências e página de Configurações
+     ============================================================ */
+  async logout() {
+    const token = this.token;
+    this.token = null;
+    this.currentUser = null;
+    localStorage.removeItem('cpx_token');
+    if (this.ws) { try { this.ws.close(); } catch (_) {} this.ws = null; }
+    if (token) {
+      fetch('/api/v1/auth/logout', { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } }).catch(() => {});
+    }
+    document.body.classList.remove('is-admin', 'is-employee', 'no-revenue');
+    this.clearAdminReportState();
+    const pm = document.getElementById('profile-menu');
+    if (pm) pm.classList.remove('open');
+    const authScreen = document.getElementById('auth-screen');
+    if (authScreen) authScreen.classList.remove('hidden');
+    this.showToast('Sessão encerrada com segurança.', 'warn');
+  }
+
+  getPref(key) {
+    const defaults = { toastSales: true, toastAlerts: true, startPage: 'estacoes' };
+    try {
+      const raw = localStorage.getItem(`cpx_pref_${key}`);
+      if (raw === null) return defaults[key];
+      return JSON.parse(raw);
+    } catch (_) {
+      return defaults[key];
+    }
+  }
+
+  setPref(key, value) {
+    try { localStorage.setItem(`cpx_pref_${key}`, JSON.stringify(value)); } catch (_) {}
+  }
+
+  openStartPage() {
+    const start = this.getPref('startPage');
+    const target = start && this.isPageAllowed(start) && document.getElementById(`page-${start}`) ? start : 'estacoes';
+    this.switchPage(target);
+  }
+
+  // Esconde o rótulo de um grupo do menu quando nenhuma aba dele está visível para o perfil
+  syncNavGroups() {
+    document.querySelectorAll('.nav-group').forEach(group => {
+      const anyVisible = [...group.querySelectorAll('.nav-tab-btn')].some(btn => getComputedStyle(btn).display !== 'none');
+      group.hidden = !anyVisible;
+    });
+  }
+
+  roleLabel(user = this.currentUser) {
+    if (!user) return '';
+    if (user.role === 'CRPADMIN') return 'Administrador';
+    if (user.role === 'EMPLOYEE') return 'Funcionário';
+    return user.franchiseType === 'PROPRIA' ? 'Dono · máquinas próprias' : 'Dono · franqueado';
+  }
+
+  attachSettings() {
+    const page = document.getElementById('page-configuracoes');
+    if (!page) return;
+
+    // Subnavegação: rola até a seção e marca a ativa
+    page.querySelectorAll('[data-cfg-link]').forEach(link => {
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        const target = document.getElementById(link.dataset.cfgLink);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        page.querySelectorAll('[data-cfg-link]').forEach(l => l.classList.toggle('active', l === link));
+      });
+    });
+
+    // ----- Perfil -----
+    const form = document.getElementById('form-cfg-profile');
+    const fields = ['cfg-name', 'cfg-email', 'cfg-phone', 'cfg-company'];
+    const dirtyFlag = document.getElementById('cfg-profile-dirty');
+    const updateDirty = () => {
+      const snap = this.settingsSnapshot || {};
+      const dirty = fields.some(id => (document.getElementById(id)?.value || '') !== (snap[id] || ''));
+      if (dirtyFlag) dirtyFlag.hidden = !dirty;
+    };
+    fields.forEach(id => document.getElementById(id)?.addEventListener('input', updateDirty));
+    const phone = document.getElementById('cfg-phone');
+    if (phone) phone.addEventListener('input', () => {
+      const d = phone.value.replace(/\D/g, '').slice(0, 11);
+      let out = d;
+      if (d.length > 2) out = `(${d.slice(0, 2)}) ${d.slice(2)}`;
+      if (d.length > 7) out = `(${d.slice(0, 2)}) ${d.slice(2, d.length === 11 ? 7 : 6)}-${d.slice(d.length === 11 ? 7 : 6)}`;
+      phone.value = out;
+    });
+    document.getElementById('cfg-profile-reset')?.addEventListener('click', () => this.fillSettingsProfile());
+
+    if (form) form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('cfg-profile-error');
+      const nameEl = document.getElementById('cfg-name');
+      const emailEl = document.getElementById('cfg-email');
+      const showErr = (msg, el) => {
+        if (err) { err.textContent = msg; err.hidden = false; }
+        [nameEl, emailEl].forEach(x => x && x.removeAttribute('aria-invalid'));
+        if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); }
+      };
+      if (err) err.hidden = true;
+      const name = nameEl.value.trim();
+      const email = emailEl.value.trim();
+      if (!name) return showErr('Informe seu nome.', nameEl);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showErr('Informe um e-mail válido.', emailEl);
+      [nameEl, emailEl].forEach(x => x.removeAttribute('aria-invalid'));
+
+      const btn = document.getElementById('cfg-profile-save');
+      if (btn) btn.disabled = true;
+      try {
+        const payload = {
+          responsible_name: name,
+          email,
+          phone: document.getElementById('cfg-phone').value.trim()
+        };
+        if (!this.isEmployee()) payload.company_name = document.getElementById('cfg-company').value.trim();
+        const res = await fetch('/api/v1/auth/profile', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+          body: JSON.stringify(payload)
+        }).then(r => r.json());
+        if (res.success && res.data) {
+          this.currentUser = { ...this.currentUser, ...res.data };
+          this.updateUserUI();
+          this.fillSettingsProfile();
+          this.showToast('Perfil atualizado.', 'ok');
+          this.fetchBackendData();
+        } else {
+          showErr(res.message || 'Não foi possível salvar o perfil.');
+        }
+      } catch (_) {
+        showErr('Falha na comunicação com o servidor.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // ----- Senha -----
+    const pwdNew = document.getElementById('cfg-pwd-new');
+    const meter = page.querySelector('.cfg-meter');
+    if (pwdNew && meter) pwdNew.addEventListener('input', () => {
+      const v = pwdNew.value;
+      let score = 0;
+      if (v.length >= 8) score++;
+      if (v.length >= 12) score++;
+      if (/[a-z]/.test(v) && /[A-Z]/.test(v)) score++;
+      if (/\d/.test(v) && /[^A-Za-z0-9]/.test(v)) score++;
+      if (v.length > 0 && v.length < 8) score = 1;
+      meter.dataset.level = v ? String(Math.max(1, Math.min(4, score))) : '';
+    });
+    const pwdForm = document.getElementById('form-cfg-password');
+    if (pwdForm) pwdForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = document.getElementById('cfg-password-error');
+      const cur = document.getElementById('cfg-pwd-current');
+      const conf = document.getElementById('cfg-pwd-confirm');
+      const showErr = (msg, el) => {
+        if (err) { err.textContent = msg; err.hidden = false; }
+        [cur, pwdNew, conf].forEach(x => x && x.removeAttribute('aria-invalid'));
+        if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); }
+      };
+      if (err) err.hidden = true;
+      if (!cur.value) return showErr('Informe a senha atual.', cur);
+      if (pwdNew.value.length < 8) return showErr('A nova senha precisa ter pelo menos 8 caracteres.', pwdNew);
+      if (pwdNew.value !== conf.value) return showErr('A confirmação não confere com a nova senha.', conf);
+      if (pwdNew.value === cur.value) return showErr('A nova senha precisa ser diferente da atual.', pwdNew);
+      [cur, pwdNew, conf].forEach(x => x.removeAttribute('aria-invalid'));
+
+      const btn = document.getElementById('cfg-password-save');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/v1/auth/password', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+          body: JSON.stringify({ current_password: cur.value, new_password: pwdNew.value })
+        }).then(r => r.json());
+        if (res.success) {
+          pwdForm.reset();
+          if (meter) meter.dataset.level = '';
+          const closed = res.data?.closedSessions || 0;
+          this.showToast(closed ? `Senha atualizada. ${closed} outra(s) sessão(ões) encerrada(s).` : 'Senha atualizada.', 'ok');
+          this.loadSessions();
+        } else {
+          showErr(res.message || 'Não foi possível trocar a senha.', /atual/i.test(res.message || '') ? cur : null);
+        }
+      } catch (_) {
+        showErr('Falha na comunicação com o servidor.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    // ----- Notificações -----
+    page.querySelectorAll('.cfg-switch[data-pref]').forEach(sw => {
+      sw.addEventListener('click', () => {
+        const next = sw.getAttribute('aria-checked') !== 'true';
+        sw.setAttribute('aria-checked', String(next));
+        this.setPref(sw.dataset.pref, next);
+      });
+    });
+
+    // ----- Página inicial -----
+    const startSel = document.getElementById('cfg-start-page');
+    if (startSel) startSel.addEventListener('change', () => {
+      this.setPref('startPage', startSel.value);
+      this.showToast('Página inicial salva.', 'ok');
+    });
+
+    // ----- Sessões -----
+    document.getElementById('cfg-sessions-refresh')?.addEventListener('click', () => this.loadSessions());
+    document.getElementById('cfg-sessions-revoke-others')?.addEventListener('click', () => this.revokeSession('others'));
+    document.getElementById('cfg-sessions-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-revoke]');
+      if (btn) this.revokeSession(btn.dataset.revoke);
+    });
+  }
+
+  fillSettingsProfile() {
+    const u = this.currentUser;
+    if (!u) return;
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    set('cfg-name', u.responsible_name || u.username);
+    set('cfg-email', u.email);
+    set('cfg-phone', u.phone);
+    set('cfg-company', u.company_name);
+    set('cfg-username', u.username);
+    set('cfg-pwd-user', u.username || u.email);
+    set('cfg-cnpj', u.cnpj);
+    this.settingsSnapshot = {
+      'cfg-name': u.responsible_name || u.username || '',
+      'cfg-email': u.email || '',
+      'cfg-phone': u.phone || '',
+      'cfg-company': u.company_name || ''
+    };
+    const dirty = document.getElementById('cfg-profile-dirty');
+    if (dirty) dirty.hidden = true;
+    const err = document.getElementById('cfg-profile-error');
+    if (err) err.hidden = true;
+
+    const name = u.responsible_name || u.username || '';
+    const parts = String(name).trim().split(/\s+/).filter(Boolean);
+    const avatar = document.getElementById('cfg-avatar');
+    if (avatar) avatar.textContent = ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
+    const idName = document.getElementById('cfg-identity-name');
+    if (idName) idName.textContent = name || '—';
+    const badge = document.getElementById('cfg-role-badge');
+    if (badge) badge.textContent = this.roleLabel(u);
+    const since = document.getElementById('cfg-member-since');
+    if (since) {
+      const d = u.created_at ? new Date(u.created_at) : null;
+      since.textContent = d && !isNaN(d) ? `Conta criada em ${d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}` : '';
+    }
+  }
+
+  renderSettings() {
+    this.fillSettingsProfile();
+    const page = document.getElementById('page-configuracoes');
+    if (!page) return;
+    page.querySelectorAll('.cfg-switch[data-pref]').forEach(sw => {
+      sw.setAttribute('aria-checked', String(this.getPref(sw.dataset.pref) !== false));
+    });
+    const startSel = document.getElementById('cfg-start-page');
+    if (startSel) {
+      const options = [...document.querySelectorAll('.nav-tab-btn[data-page]')]
+        .filter(btn => btn.dataset.page !== 'configuracoes' && this.isPageAllowed(btn.dataset.page))
+        .map(btn => ({ value: btn.dataset.page, label: btn.textContent.trim() }));
+      startSel.innerHTML = options.map(o => `<option value="${escHtml(o.value)}">${escHtml(o.label)}</option>`).join('');
+      const cur = this.getPref('startPage');
+      startSel.value = options.some(o => o.value === cur) ? cur : 'estacoes';
+    }
+    this.loadSessions();
+  }
+
+  describeDevice(ua) {
+    const s = String(ua || '');
+    let browser = 'Navegador';
+    if (/Edg\//.test(s)) browser = 'Edge';
+    else if (/OPR\//.test(s)) browser = 'Opera';
+    else if (/Chrome\//.test(s)) browser = 'Chrome';
+    else if (/Firefox\//.test(s)) browser = 'Firefox';
+    else if (/Safari\//.test(s)) browser = 'Safari';
+    else if (/okhttp|Dalvik/i.test(s)) browser = 'App Android';
+    let os = '';
+    if (/Windows/.test(s)) os = 'Windows';
+    else if (/Android/.test(s)) os = 'Android';
+    else if (/iPhone|iPad/.test(s)) os = 'iOS';
+    else if (/Mac OS X/.test(s)) os = 'macOS';
+    else if (/Linux/.test(s)) os = 'Linux';
+    const mobile = /Mobile|Android|iPhone/.test(s);
+    return { label: os ? `${browser} · ${os}` : browser, mobile };
+  }
+
+  async loadSessions() {
+    const list = document.getElementById('cfg-sessions-list');
+    if (!list || !this.token) return;
+    try {
+      const res = await fetch('/api/v1/auth/sessions', { headers: { 'Authorization': `Bearer ${this.token}` } }).then(r => r.json());
+      if (!res.success) throw new Error(res.message);
+      const rows = res.data || [];
+      const fmt = (iso) => {
+        if (!iso) return '—';
+        const d = new Date(iso);
+        const diff = (Date.now() - d.getTime()) / 60000;
+        if (diff < 2) return 'agora';
+        if (diff < 60) return `há ${Math.round(diff)} min`;
+        return d.toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      };
+      const iconDesk = '<svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
+      const iconMob = '<svg class="i" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>';
+      list.innerHTML = rows.length ? rows.map(r => {
+        const dev = this.describeDevice(r.userAgent);
+        return `<li class="cfg-session">
+          <span class="cfg-session-ic">${dev.mobile ? iconMob : iconDesk}</span>
+          <div class="cfg-session-main">
+            <b>${escHtml(dev.label)}${r.current ? '<span class="cfg-session-now">Esta sessão</span>' : ''}</b>
+            <small>${r.ip ? `IP ${escHtml(r.ip)} · ` : ''}Último acesso ${escHtml(fmt(r.lastSeenAt))} · Entrou ${escHtml(fmt(r.createdAt))}</small>
+          </div>
+          ${r.current ? '' : `<button type="button" class="btn btn-outline btn-sm" data-revoke="${escHtml(r.id)}">Encerrar</button>`}
+        </li>`;
+      }).join('') : '<li class="cfg-empty">Nenhuma sessão encontrada.</li>';
+      const others = document.getElementById('cfg-sessions-revoke-others');
+      if (others) others.disabled = !rows.some(r => !r.current);
+    } catch (_) {
+      list.innerHTML = '<li class="cfg-empty">Não foi possível carregar as sessões.</li>';
+    }
+  }
+
+  async revokeSession(id) {
+    if (id === 'others' && !confirm('Encerrar todas as outras sessões desta conta? Quem estiver usando precisará entrar de novo.')) return;
+    try {
+      const res = await fetch(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${this.token}` }
+      }).then(r => r.json());
+      if (res.success) {
+        const n = res.data?.closedSessions || 0;
+        this.showToast(n === 1 ? 'Sessão encerrada.' : `${n} sessões encerradas.`, 'ok');
+      } else {
+        this.showToast(res.message || 'Não foi possível encerrar a sessão.', 'err');
+      }
+    } catch (_) {
+      this.showToast('Falha na comunicação com o servidor.', 'err');
+    }
+    this.loadSessions();
+  }
+
+
   hideAuthScreen() {
     const authScreen = document.getElementById('auth-screen');
     if (authScreen) {
@@ -364,6 +715,7 @@ class CapaxeroDashboard {
       document.body.classList.remove('is-admin');
       return;
     }
+    requestAnimationFrame(() => this.syncNavGroups());
     const isAdmin = this.currentUser.role === 'CRPADMIN';
 
     // Toggle de classe global no body para controle seguro via CSS
@@ -385,7 +737,7 @@ class CapaxeroDashboard {
     if (pmName) pmName.textContent = displayName;
     const pmAvatar = document.getElementById('pm-avatar');
     if (pmAvatar) {
-      const parts = String(displayName || '').trim().split(/s+/).filter(Boolean);
+      const parts = String(displayName || '').trim().split(/\s+/).filter(Boolean);
       pmAvatar.textContent = ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
     }
     if (pmEmail) pmEmail.textContent = this.currentUser.email || '--';
@@ -496,6 +848,7 @@ class CapaxeroDashboard {
 
     try {
       this.ws = new WebSocket(wsUrl);
+      const sock = this.ws;
 
       this.ws.onopen = () => {
         const dot = document.getElementById('ws-dot');
@@ -512,11 +865,14 @@ class CapaxeroDashboard {
       };
 
       this.ws.onclose = () => {
+        // Socket antigo, trocado por uma conexão nova: não mexe no status nem reconecta
+        if (this.ws !== sock) return;
         const dot = document.getElementById('ws-dot');
         const st = document.getElementById('pm-ws-status');
         if (dot) dot.style.background = 'var(--status-orange)';
         if (st) { st.textContent = 'Reconectando…'; st.style.color = 'var(--orange)'; }
-        setTimeout(() => this.connectWebSocket(), 3000);
+        // Depois do logout não reconecta
+        if (this.token) setTimeout(() => { if (this.token) this.connectWebSocket(); }, 3000);
       };
     } catch (_) {}
   }
@@ -584,14 +940,14 @@ class CapaxeroDashboard {
       }
     } else if (msg.type === 'NEW_ALERT') {
       this.fetchBackendData();
-      if (msg.data?.alert) {
+      if (msg.data?.alert && this.getPref('toastAlerts')) {
         this.showToast(`Alerta em ${msg.data.alert.totemName || 'Totem'}: ${msg.data.alert.message}`, 'warn');
       }
     } else if (msg.type === 'NEW_TRANSACTION') {
       const refreshPromise = this.fetchBackendData();
       if (msg.data?.transaction) {
         const tx = msg.data.transaction;
-        this.showToast(`Venda aprovada: ${fmtBRL(tx.amount)} em ${tx.totemName}`, 'ok');
+        if (this.getPref('toastSales')) this.showToast(`Venda aprovada: ${fmtBRL(tx.amount)} em ${tx.totemName}`, 'ok');
 
         // Recarrega o histórico consolidado da máquina para atualizar linha, totais e paginação.
         if (this.selectedStationId && (tx.devno === this.selectedStationId || tx.totemId === this.selectedStationId)) {
@@ -630,19 +986,9 @@ class CapaxeroDashboard {
 
     // Logout
     const btnLogout = document.getElementById('pm-logout');
-    if (btnLogout) {
-      btnLogout.addEventListener('click', () => {
-        this.showToast('Sessão encerrada com segurança.', 'warn');
-        localStorage.removeItem('cpx_token');
-        this.token = null;
-        this.currentUser = null;
-        document.body.classList.remove('is-admin');
-        this.clearAdminReportState();
-        const authScreen = document.getElementById('auth-screen');
-        if (authScreen) authScreen.classList.remove('hidden');
-        if (profileMenu) profileMenu.classList.remove('open');
-      });
-    }
+    if (btnLogout) btnLogout.addEventListener('click', () => this.logout());
+    const cfgLogout = document.getElementById('cfg-logout');
+    if (cfgLogout) cfgLogout.addEventListener('click', () => this.logout());
 
     // Busca Global
     const searchInput = document.getElementById('global-search');
@@ -904,6 +1250,10 @@ class CapaxeroDashboard {
     else if (pageId === 'funcionarios') this.renderFuncionarios();
     else if (pageId === 'insumos') this.loadSupplies();
     else if (pageId === 'custos') this.loadCosts();
+    else if (pageId === 'configuracoes') this.renderSettings();
+    const pm = document.getElementById('profile-menu');
+    if (pm) pm.classList.remove('open');
+    window.scrollTo({ top: 0 });
   }
 
   attachGlobalControls() {
@@ -977,69 +1327,10 @@ class CapaxeroDashboard {
     }
 
 
-    // Botão Editar Meu Perfil (Menu de Perfil)
+    // Menu de perfil → página de Configurações
     const btnOpenEditProfile = document.getElementById('pm-btn-edit-profile');
-    if (btnOpenEditProfile) {
-      btnOpenEditProfile.addEventListener('click', () => {
-        const pm = document.getElementById('profile-menu');
-        if (pm) pm.classList.remove('open');
-
-        if (this.currentUser) {
-          const epResp = document.getElementById('ep-responsible');
-          const epEmail = document.getElementById('ep-email');
-          const epPhone = document.getElementById('ep-phone');
-          const epComp = document.getElementById('ep-company');
-          const epPass = document.getElementById('ep-password');
-
-          if (epResp) epResp.value = this.currentUser.responsible_name || this.currentUser.username || '';
-          if (epEmail) epEmail.value = this.currentUser.email || '';
-          if (epPhone) epPhone.value = this.currentUser.phone || '';
-          if (epComp) epComp.value = this.currentUser.company_name || '';
-          if (epPass) epPass.value = '';
-        }
-
-        const modal = document.getElementById('edit-profile-modal');
-        if (modal) modal.classList.add('open');
-      });
-    }
-
-    // Form Editar Perfil
-    const formEditProfile = document.getElementById('form-edit-profile');
-    if (formEditProfile) {
-      formEditProfile.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const payload = {
-          responsible_name: document.getElementById('ep-responsible').value.trim(),
-          email: document.getElementById('ep-email').value.trim(),
-          phone: document.getElementById('ep-phone').value.trim(),
-          company_name: document.getElementById('ep-company').value.trim(),
-          password: document.getElementById('ep-password').value.trim() || undefined
-        };
-
-        try {
-          const res = await fetch('/api/v1/auth/profile', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${this.token}`
-            },
-            body: JSON.stringify(payload)
-          }).then(r => r.json());
-
-          if (res.success && res.data) {
-            this.currentUser = res.data;
-            this.updateUserUI();
-            this.showToast('Perfil atualizado com sucesso!', 'ok');
-            document.getElementById('edit-profile-modal').classList.remove('open');
-            await this.fetchBackendData();
-          } else {
-            this.showToast(res.message || 'Erro ao atualizar perfil.', 'err');
-          }
-        } catch (err) {
-          this.showToast('Erro ao comunicar com o servidor.', 'err');
-        }
-      });
-    }
+    if (btnOpenEditProfile) btnOpenEditProfile.addEventListener('click', () => this.switchPage('configuracoes'));
+    this.attachSettings();
 
     // Botão Abrir Modal Novo Dono (Página Cadastros - Admin)
     const btnOpenNewOwner = document.getElementById('btn-open-new-owner');

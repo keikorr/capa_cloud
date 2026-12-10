@@ -45,6 +45,8 @@ class StoreFacade {
   deleteUser(id) { return this.db.deleteUser(id); }
   authenticateUser(login, password) { return this.db.authenticateUser(login, password); }
   getUserById(id) { return this.db.getUserById(id); }
+  verifyUserPassword(userId, password) { return this.db.verifyUserPassword(userId, password); }
+  changeUserPassword(userId, newPassword) { return this.db.changeUserPassword(userId, newPassword); }
   updateUserProfile(userId, updates) { return this.db.updateUserProfile(userId, updates); }
   getUsersList() { return this.db.getUsersList(); }
 
