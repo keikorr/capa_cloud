@@ -89,6 +89,11 @@ app.use((err, req, res, next) => {
 });
 
 // Rota de Health Check
+// Site institucional (landing page). O painel continua em /
+app.get(['/conheca', '/conheca/'], (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'landing.html'));
+});
+
 app.get('/health', (req, res) => {
   res.json({
     status: 'ONLINE',

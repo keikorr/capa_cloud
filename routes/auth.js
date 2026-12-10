@@ -35,13 +35,33 @@ function snapshotUser(user) {
   };
 }
 
-function generateSessionToken(user) {
+// Identificador público da sessão (nunca expõe o token em si)
+function sessionPublicId(token) {
+  return crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
+}
+
+function clientIp(req) {
+  if (!req) return null;
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || (req.socket && req.socket.remoteAddress) || null;
+}
+
+function generateSessionToken(user, req) {
   const token = 'CPX_SESS_' + crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
   activeSessions.set(token, {
     user: snapshotUser(user),
-    createdAt: Date.now()
+    createdAt: now,
+    lastSeenAt: now,
+    sid: sessionPublicId(token),
+    userAgent: req ? String(req.headers['user-agent'] || '').slice(0, 300) : '',
+    ip: clientIp(req)
   });
   return token;
+}
+
+function cleanTokenOf(raw) {
+  return raw ? String(raw).replace(/^Bearer\s+/i, '').trim() : '';
 }
 
 /**
@@ -71,6 +91,7 @@ function getUserFromToken(token) {
     return null;
   }
 
+  session.lastSeenAt = Date.now();
   // Cópia: evita que um consumidor mute o estado da sessão sem querer
   return { ...session.user };
 }
@@ -186,15 +207,31 @@ router.put('/profile', (req, res) => {
       });
     }
 
-    const { email, phone, responsible_name, company_name, password } = req.body;
+    const { email, phone, responsible_name, company_name, password, current_password } = req.body || {};
 
-    const updatedUser = store.updateUserProfile(user.id, {
+    // Troca de senha por esta rota continua aceita (compatibilidade), mas agora exige a senha atual
+    if (password && String(password).length > 0) {
+      if (!store.verifyUserPassword(user.id, current_password)) {
+        return res.status(400).json({ success: false, message: 'Senha atual incorreta.' });
+      }
+      if (String(password).length < 8) {
+        return res.status(400).json({ success: false, message: 'A nova senha precisa ter pelo menos 8 caracteres.' });
+      }
+    }
+    if (email && String(email).trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+      return res.status(400).json({ success: false, message: 'Informe um e-mail válido.' });
+    }
+
+    let updatedUser = store.updateUserProfile(user.id, {
       email,
       phone,
       responsible_name,
-      company_name,
-      password
+      company_name
     });
+    if (password && String(password).length > 0) {
+      store.changeUserPassword(user.id, String(password));
+      updatedUser = store.getUserById(user.id);
+    }
 
     // Mantém o snapshot das sessões em dia — getUserFromToken lê daqui, não do banco
     refreshSessionsForUser(user.id, updatedUser);
@@ -235,7 +272,7 @@ router.post('/login', (req, res) => {
     });
   }
 
-  const token = generateSessionToken(user);
+  const token = generateSessionToken(user, req);
 
   return res.json({
     success: true,
@@ -279,6 +316,91 @@ router.get('/me', (req, res) => {
     success: true,
     data: user
   });
+});
+
+/**
+ * PUT /api/v1/auth/password
+ * Troca de senha pelo próprio usuário, com confirmação da senha atual.
+ * Encerra as outras sessões da conta (mantém a atual).
+ */
+router.put('/password', (req, res) => {
+  const token = cleanTokenOf(req.headers.authorization);
+  const user = getUserFromToken(token);
+  if (!user) return res.status(401).json({ success: false, message: 'Sessão inválida ou expirada.' });
+
+  const { current_password, new_password } = req.body || {};
+  if (!current_password || !new_password) {
+    return res.status(400).json({ success: false, message: 'Informe a senha atual e a nova senha.' });
+  }
+  if (!store.verifyUserPassword(user.id, current_password)) {
+    return res.status(400).json({ success: false, message: 'Senha atual incorreta.' });
+  }
+  const pwd = String(new_password);
+  if (pwd.length < 8) {
+    return res.status(400).json({ success: false, message: 'A nova senha precisa ter pelo menos 8 caracteres.' });
+  }
+  if (pwd === String(current_password)) {
+    return res.status(400).json({ success: false, message: 'A nova senha precisa ser diferente da atual.' });
+  }
+
+  try {
+    store.changeUserPassword(user.id, pwd);
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err.message || 'Não foi possível trocar a senha.' });
+  }
+
+  let closed = 0;
+  for (const [tk, session] of activeSessions.entries()) {
+    if (tk !== token && session.user && session.user.id === user.id) { activeSessions.delete(tk); closed++; }
+  }
+  return res.json({ success: true, message: 'Senha atualizada.', data: { closedSessions: closed, user: store.getUserById(user.id) } });
+});
+
+/**
+ * GET /api/v1/auth/sessions
+ * Sessões abertas da própria conta (dispositivo, IP, último acesso).
+ */
+router.get('/sessions', (req, res) => {
+  const token = cleanTokenOf(req.headers.authorization);
+  const user = getUserFromToken(token);
+  if (!user) return res.status(401).json({ success: false, message: 'Sessão inválida ou expirada.' });
+
+  const list = [];
+  for (const [tk, session] of activeSessions.entries()) {
+    if (!session.user || session.user.id !== user.id) continue;
+    list.push({
+      id: session.sid || sessionPublicId(tk),
+      current: tk === token,
+      userAgent: session.userAgent || '',
+      ip: session.ip || null,
+      createdAt: session.createdAt ? new Date(session.createdAt).toISOString() : null,
+      lastSeenAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : null
+    });
+  }
+  list.sort((a, b) => (Number(b.current) - Number(a.current)) || String(b.lastSeenAt).localeCompare(String(a.lastSeenAt)));
+  return res.json({ success: true, data: list });
+});
+
+/**
+ * DELETE /api/v1/auth/sessions/:id — encerra uma sessão da própria conta.
+ * Use o id "others" para encerrar todas, menos a atual.
+ */
+router.delete('/sessions/:id', (req, res) => {
+  const token = cleanTokenOf(req.headers.authorization);
+  const user = getUserFromToken(token);
+  if (!user) return res.status(401).json({ success: false, message: 'Sessão inválida ou expirada.' });
+
+  const target = String(req.params.id || '');
+  let closed = 0;
+  for (const [tk, session] of activeSessions.entries()) {
+    if (!session.user || session.user.id !== user.id || tk === token) continue;
+    const sid = session.sid || sessionPublicId(tk);
+    if (target === 'others' || sid === target) { activeSessions.delete(tk); closed++; }
+  }
+  if (target !== 'others' && closed === 0) {
+    return res.status(404).json({ success: false, message: 'Sessão não encontrada.' });
+  }
+  return res.json({ success: true, data: { closedSessions: closed } });
 });
 
 /**

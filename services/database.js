@@ -385,8 +385,8 @@ class RelationalDatabase {
     const cleanIdDigits = loginIdentifier.replace(/\D/g, '');
 
     const user = this.tables.users.find(u =>
-      u.username.toLowerCase() === identifierLower ||
-      u.email.toLowerCase() === identifierLower ||
+      (u.username || '').toLowerCase() === identifierLower ||
+      (u.email || '').toLowerCase() === identifierLower ||
       (cleanIdDigits && (u.cnpj || '').replace(/\D/g, '') === cleanIdDigits)
     );
 
@@ -397,6 +397,25 @@ class RelationalDatabase {
 
     const { password_hash, ...safeUser } = user;
     return safeUser;
+  }
+
+  // Confere a senha atual do próprio usuário (troca de senha nas Configurações)
+  verifyUserPassword(userId, password) {
+    const u = this.tables.users.find(user => user.id === userId);
+    if (!u || typeof password !== 'string' || !password) return false;
+    try { return verifyPassword(password, u.password_hash); } catch (_) { return false; }
+  }
+
+  // Troca de senha feita pelo próprio usuário: grava exatamente o que foi digitado,
+  // igual ao login (que não apara espaços), para a nova senha funcionar na hora.
+  changeUserPassword(userId, newPassword) {
+    const u = this.tables.users.find(user => user.id === userId);
+    if (!u) throw new Error('Usuário não encontrado.');
+    u.password_hash = hashPassword(newPassword);
+    u.password_changed_at = new Date().toISOString();
+    u.updated_at = u.password_changed_at;
+    this.save();
+    return true;
   }
 
   getUserById(id) {
@@ -413,7 +432,7 @@ class RelationalDatabase {
     }
 
     if (updates.email && updates.email !== user.email) {
-      const emailExists = this.tables.users.some(u => u.id !== userId && u.email.toLowerCase() === updates.email.toLowerCase());
+      const emailExists = this.tables.users.some(u => u.id !== userId && (u.email || '').toLowerCase() === updates.email.trim().toLowerCase());
       if (emailExists) {
         throw new Error('Já existe outro usuário cadastrado com este e-mail.');
       }

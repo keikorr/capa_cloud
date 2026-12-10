@@ -11,7 +11,8 @@
     "fixture": "node scripts/fetch_prod_dataset.js",
     "db:migrate": "node scripts/migrate.js",
     "db:migrate:status": "node scripts/migrate.js --status",
-    "db:import": "node scripts/import_json.js data/capaxero_database.json --apply"
+    "db:import": "node scripts/import_json.js data/capaxero_database.json --apply",
+    "test:usecases": "node --test tests/usecases.test.js"
   },
   "engines": {
     "node": ">=18.11"
